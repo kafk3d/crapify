@@ -13,7 +13,7 @@ Plants realistic bugs in a copy of your repo and shows which ones<br>your tests 
 [![Node](https://img.shields.io/node/v/crapifyme?color=e58b76)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/npm/l/crapifyme?color=e58b76)](https://github.com/kafk3d/crapify/blob/main/LICENSE)
 
-[Website](https://crapify.me) · [Tests](#which-bugs-do-my-tests-miss) · [Reviewers](#which-bugs-does-my-ai-reviewer-miss) · [Agents](#for-coding-agents) · [Benchmarks](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) · [Contributing](https://github.com/kafk3d/crapify/blob/main/CONTRIBUTING.md)
+[Website](https://crapify.me) · [Tests](#which-bugs-do-my-tests-miss) · [Fix](#write-the-missing-tests) · [Pull requests](#on-every-pull-request) · [Reviewers](#which-bugs-does-my-ai-reviewer-miss) · [Agents](#for-coding-agents) · [Benchmarks](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) · [Contributing](https://github.com/kafk3d/crapify/blob/main/CONTRIBUTING.md)
 
 </div>
 
@@ -32,12 +32,13 @@ Green tests say that nothing broke. They do not say that anyone would notice if 
 | | |
 |---|---|
 | 💩 **Realistic bugs** | More than 20 kinds per language, the sort that reads fine in a diff |
+| 🩹 **Fixes what it finds** | Your agent writes the missing tests, and each one has to prove itself |
 | 🧪 **Tests and reviewers** | Scores your test suite, your type checker, Claude Code, Codex or any other reviewer |
-| 🔒 **Safe** | Works in a throwaway copy and never changes your files |
+| 🔒 **Safe** | Works in a throwaway copy. Your files stay as they are, unless you ask for the new tests |
 | 🆓 **Free and local** | Testing your tests needs no account and no tokens |
 | 🤖 **Made for agents** | A skill, `--json` everywhere, and exit codes that mean something |
 
-It works on JavaScript, TypeScript and Python. It is free, runs on your machine, and never changes your files. You need Node 22.12 or newer and a git repository whose tests pass.
+It works on JavaScript, TypeScript and Python. It is free and runs on your machine. You need Node 22.12 or newer and a git repository whose tests pass.
 
 ## Which bugs do my tests miss?
 
@@ -52,6 +53,57 @@ npx crapifyme --fail-under 80               # for CI
 ```
 
 It finds Vitest, Jest, pytest, unittest and `npm test` by itself. For anything else, pass `--test "<command>"`.
+
+## Write the missing tests
+
+```bash
+npx crapifyme fix
+```
+
+Claude Code or Codex writes a test for each bug that your tests missed. crapify keeps a test only when it passes on your code, fails with the bug in place, and passes again. Existing tests cannot be changed, only added to. You get a patch to read and apply, or pass `--apply` to have the tests in your files right away.
+
+This is one of three that it wrote for itsdangerous:
+
+```diff
++    def test_sig_error_date_signed_epoch(self, signer):
++        with freeze_time("1970-01-01"):
++            signed = signer.sign("my string").replace(b"my", b"other", 1)
++
++        with pytest.raises(BadTimeSignature) as exc_info:
++            signer.unsign(signed)
++
++        assert exc_info.value.date_signed == datetime(1970, 1, 1, tzinfo=timezone.utc)
+```
+
+When no test can tell a planted bug from the real code, it says so, and you know that the bug is harmless. Read the tests before you commit them: they describe what your code does today, which is not always what it should do. This uses your own plan or API key, and asks first.
+
+## On every pull request
+
+```yaml
+# .github/workflows/crapify.yml
+name: crapify
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: crapify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  crapify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: kafk3d/crapify@v2
+```
+
+It plants bugs in the lines that the pull request changed, marks the ones that no test notices right in the diff, and keeps one comment up to date. It needs no API key and no account. Set `fail-under: 80` to turn it into a check. [All settings](https://github.com/kafk3d/crapify/blob/main/action.yml)
+
+Use it with `pull_request`, not with `pull_request_target`, because it runs the tests of the pull request.
 
 ## Which bugs does my AI reviewer miss?
 
@@ -109,7 +161,7 @@ More than 20 kinds of mistakes per language, all of the sort that reads fine in 
 
 ## How your files stay safe
 
-crapify copies what git knows, plus new files that are not ignored, into a temporary folder and works there. Files such as `.env` or private keys that git does not track stay out. The copy links to your installed dependencies. Tests run as they normally do, so if yours write to a shared database, they will do that here too. The last report is kept in `~/.cache/crapify`.
+crapify copies what git knows, plus new files that are not ignored, into a temporary folder and works there. Only `fix --apply` writes to your project, and only to tests. Files such as `.env` or private keys that git does not track stay out. The copy links to your installed dependencies. Tests run as they normally do, so if yours write to a shared database, they will do that here too. The last report is kept in `~/.cache/crapify`.
 
 `npx crapifyme --help` lists every option.
 

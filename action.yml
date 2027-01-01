@@ -1,0 +1,70 @@
+name: crapify
+description: Plants bugs in the change of a pull request and comments which ones your tests miss
+author: kafked
+branding:
+  icon: alert-triangle
+  color: orange
+inputs:
+  bugs:
+    description: How many bugs to plant
+    default: '8'
+  test:
+    description: How to run the tests, when crapify does not find it out by itself
+    default: ''
+  setup:
+    description: Command to run once in the copy first, such as "npm run build"
+    default: ''
+  copy:
+    description: Files that git ignores and the tests need, one per line
+    default: ''
+  budget:
+    description: Stop planting after this many seconds
+    default: '300'
+  fail-under:
+    description: Fail the job when fewer than this percentage of bugs is caught
+    default: '0'
+  base:
+    description: Commit or branch to compare with. Default is the base of the pull request
+    default: ''
+  working-directory:
+    description: Folder to run in
+    default: '.'
+  comment:
+    description: Comment on the pull request when bugs are missed
+    default: 'true'
+  version:
+    description: Version of crapifyme from npm
+    default: '2'
+  token:
+    description: Token that may write pull request comments
+    default: ${{ github.token }}
+outputs:
+  planted:
+    description: How many bugs were tried
+    value: ${{ steps.run.outputs.planted }}
+  missed:
+    description: How many of them no test noticed
+    value: ${{ steps.run.outputs.missed }}
+  score:
+    description: Percentage of bugs that were caught
+    value: ${{ steps.run.outputs.score }}
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/action/run.sh"
+      env:
+        BUGS: ${{ inputs.bugs }}
+        TEST: ${{ inputs.test }}
+        SETUP: ${{ inputs.setup }}
+        COPY: ${{ inputs.copy }}
+        BUDGET: ${{ inputs.budget }}
+        FAIL_UNDER: ${{ inputs.fail-under }}
+        BASE: ${{ inputs.base }}
+        COMMENT: ${{ inputs.comment }}
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ github.event.pull_request.number }}
+        PR_BASE: ${{ github.event.pull_request.base.sha }}

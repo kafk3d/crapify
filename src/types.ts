@@ -74,4 +74,34 @@ export interface Report {
 	notes: string[];
 }
 
+export type FixStatus = 'fixed' | 'covered' | 'harmless' | 'failed';
+
+export interface Fix {
+	bug: Bug;
+	/** `covered`: a test catches it by now, often one written for another bug of the same run. */
+	status: FixStatus;
+	/** The test file with the new test. */
+	file?: string;
+	reason?: string;
+	/** Why the author thinks that the current behaviour may itself be wrong. */
+	doubt?: string;
+}
+
+export interface FixReport {
+	schema: 1;
+	command: 'fix';
+	version: string;
+	createdAt: string;
+	repo: string;
+	author: string;
+	fixes: Fix[];
+	/** All new tests as one patch, or '' when there are none. */
+	patch: string;
+	patchFile: string | null;
+	applied: boolean;
+}
+
 export class UserError extends Error {}
+
+/** There is no code to break, which is not a failure. */
+export class NothingToBreak extends UserError {}

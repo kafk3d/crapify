@@ -2,6 +2,16 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.1.0 (2027-01-01)
+
+- `crapifyme fix` writes the missing tests with Claude Code or Codex. A test is kept only when it passes on your code and fails with the bug
+- A GitHub Action marks the bugs that no test notices in the diff of a pull request
+- `--md` shows the diff of each missed bug
+- Exit code 3 when a change has no code to break
+- Faster: one full test run less at the start, and one less for each file whose bug is caught
+- Fewer harmless bugs: null checks on values that are never falsy, arguments whose order makes no difference, `sys.version_info`, and the size at which a buffer gets tidied
+- Fixed: with `--devious`, a test that an agent placed in `node_modules` would have been written to your real packages for the length of one run
+
 ## 2.0.0 (2027-01-01)
 
 A new tool. crapify plants realistic bugs in a copy of your repo and shows who misses them.

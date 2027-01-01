@@ -18,6 +18,19 @@ const NOT_SOURCE = [
 export const isSource = (file: string): boolean =>
 	langOf(file) !== null && !NOT_SOURCE.some(p => p.test(file));
 
+const TEST = [
+	/(^|\/)(__tests__|tests?|specs?|e2e)\//,
+	/\.(test|spec|e2e)\.[^/]+$/,
+	/(^|\/)(test_[^/]*|[^/]*_test)\.py$/,
+	/(^|\/)test\.[cm]?[jt]sx?$/
+];
+
+/** A file that holds tests, and not the settings or helpers around them. */
+export const isTest = (file: string): boolean =>
+	langOf(file) !== null &&
+	!/(^|\/)(conftest|setup)\.[^/]+$|\.config\.[^/]+$/.test(file) &&
+	TEST.some(p => p.test(file));
+
 /**
  * A view of the user's repository that can be written to freely. New objects and the index live
  * in a temp folder and the user's objects are only read, so their repo never changes.
@@ -123,6 +136,26 @@ export class Repo {
 		const index = `index-${++this.checkouts}`;
 		await this.git(['read-tree', commit], { index, workTree: dir });
 		await this.git(['checkout-index', '-a', '-f'], { index, workTree: dir });
+	}
+
+	/** A patch that turns the snapshot's version of these files into the given text. */
+	async patchFor(files: Map<string, string>): Promise<string> {
+		const index = 'index-patch';
+		await this.git(['read-tree', this.snapshot], { index });
+		for (const [file, text] of files) {
+			const known = await this.git(['ls-files', '-s', '--', `:(literal)${file}`], { index });
+			const mode = known.split(' ')[0] || '100644';
+			const blob = await this.git(['hash-object', '-w', '--stdin', '--path', file], {
+				input: text
+			});
+			await this.git(['update-index', '--add', '--cacheinfo', `${mode},${blob.trim()},${file}`], {
+				index
+			});
+		}
+		return this.git(
+			['diff', '--cached', '--no-color', '--no-ext-diff', '--no-renames', this.snapshot],
+			{ index }
+		);
 	}
 
 	async changedLines(base: string, head: string): Promise<Map<string, Set<number>>> {

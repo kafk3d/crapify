@@ -1,5 +1,16 @@
 import type { Node } from 'web-tree-sitter';
-import { AUTH, cut, flipBoundary, named, operatorToken, swap, type Operator } from './types.ts';
+import {
+	AUTH,
+	cut,
+	flipBoundary,
+	named,
+	operatorToken,
+	swap,
+	type Operator,
+	HOUSEKEEPING,
+	neverFalsy,
+	takesAnyNumber
+} from './types.ts';
 
 const isExit = (node: Node | null): boolean => {
 	if (!node) return false;
@@ -38,6 +49,7 @@ const isShared = (value: Node): boolean => {
 
 const CLEANUP =
 	/^(clearTimeout|clearInterval|removeEventListener|removeListener|off|abort|close|release|unsubscribe|dispose|disconnect|destroy|unlock|rollback|unobserve|cancelAnimationFrame)$/;
+const OBJECT_OR_NULL = 'getPrototypeOf|exec|match|querySelector|getElementById|closest|getContext';
 const SYMMETRIC =
 	/^(max|min|equal|equals|isEqual|deepEqual|is|hypot|gcd|add|multiply|distance|swap|log|debug|info|warn|error|cn|clsx|push|concat|union)$/i;
 
@@ -94,7 +106,7 @@ export const jsOperators: Operator[] = [
 		plant(node) {
 			const op = operatorToken(node);
 			const next = op && flipBoundary(op.type);
-			if (!op || !next) return null;
+			if (!op || !next || HOUSEKEEPING.test(node.text)) return null;
 			return {
 				edits: [swap(op, next)],
 				title: `Boundary moved from \`${op.type}\` to \`${next}\``,
@@ -166,7 +178,7 @@ export const jsOperators: Operator[] = [
 	{
 		id: 'truthiness-check',
 		on: ['binary_expression'],
-		plant(node) {
+		plant(node, source) {
 			const op = operatorToken(node);
 			const left = node.childForFieldName('left');
 			const right = node.childForFieldName('right')?.text;
@@ -174,6 +186,7 @@ export const jsOperators: Operator[] = [
 			if (op?.type !== '!==' && op?.type !== '!=') return null;
 			if (right !== 'undefined' && right !== 'null') return null;
 			if (left.type !== 'identifier' && left.type !== 'member_expression') return null;
+			if (neverFalsy(left.text, source, OBJECT_OR_NULL)) return null;
 			return {
 				edits: [swap(node, left.text)],
 				title: 'Null check became a truthiness check',
@@ -245,10 +258,10 @@ export const jsOperators: Operator[] = [
 	{
 		id: 'arguments-swapped',
 		on: ['call_expression'],
-		plant(node) {
+		plant(node, source) {
 			const list = args(node);
 			const name = method(node)?.text ?? node.childForFieldName('function')?.text ?? '';
-			if (SYMMETRIC.test(name)) return null;
+			if (SYMMETRIC.test(name) || takesAnyNumber(name, source)) return null;
 			for (let i = 0; i + 1 < list.length; i++) {
 				const [a, b] = [list[i]!, list[i + 1]!];
 				if (a.type !== 'identifier' || b.type !== 'identifier' || a.text === b.text) continue;

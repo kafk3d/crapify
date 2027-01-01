@@ -25,6 +25,8 @@ node dist/cli.js       # try it on this repo: add --copy grammars
 | `src/repo.ts`, `src/testbed.ts` | The throwaway copies. Nothing here may write to the user's files |
 | `src/tests.ts`, `src/runners.ts` | Runs the tests against each bug |
 | `src/review.ts`, `src/judge.ts`, `src/agents.ts` | Asks reviewers and checks what they said |
+| `src/fix.ts` | Tests written by an agent, each proven to catch its bug |
+| `action.yml`, `action/` | The GitHub Action |
 | `src/devious.ts` | Bugs written by an agent, each proven by a test |
 
 ## Add a kind of bug

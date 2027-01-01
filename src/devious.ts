@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { ask, type Agent } from './agents.ts';
 import { langOf, parse } from './parse.ts';
 import { applyPatch, makeBug } from './plant.ts';
@@ -109,7 +109,7 @@ export async function verify(
 	const next = after.split('\n');
 	const line = rows.findIndex((row, i) => row !== next[i]) + 1;
 	const path = normalize(idea.test_file);
-	if (isAbsolute(path) || path.startsWith('..') || existsSync(join(bed.dir, path)))
+	if (!bed.contains(path) || existsSync(join(bed.dir, path)))
 		return 'its test needs a new file inside the project';
 	const proof = join(bed.dir, path);
 	const withProof = async <T>(task: () => Promise<T>): Promise<T> => {

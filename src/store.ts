@@ -1,15 +1,15 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { shortHash } from './plant.ts';
 import type { Report } from './types.ts';
 
 // Kept outside the repository, which crapify never writes to.
-const fileFor = (root: string): string =>
+const fileFor = (root: string, type = 'json'): string =>
 	join(
 		process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'),
 		'crapify',
-		`${shortHash(root)}.json`
+		`${shortHash(root)}.${type}`
 	);
 
 export function save(root: string, report: Report): void {
@@ -19,6 +19,14 @@ export function save(root: string, report: Report): void {
 	} catch {
 		// Only `show` and `--bug` need it.
 	}
+}
+
+/** Keeps the tests that `fix` wrote, and returns where. */
+export function savePatch(root: string, patch: string): string {
+	const path = fileFor(root, 'patch');
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, patch);
+	return path;
 }
 
 export function last(root: string): Report | null {

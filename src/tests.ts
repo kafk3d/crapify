@@ -41,9 +41,9 @@ class Suites {
 		return testCommands(bed, file, this.files, this.options.test, this.scope);
 	}
 
-	baseline(bed: Testbed, { baseline, cwd }: TestCommand): Promise<RunResult> {
-		// Commands name files by full path, which differs between copies.
-		const key = `${cwd}\0${baseline.replaceAll(bed.dir, '')}`;
+	baseline(bed: Testbed, command: TestCommand): Promise<RunResult> {
+		const { baseline, cwd } = command;
+		const key = this.key(bed, command);
 		let result = this.clean.get(key);
 		if (!result) {
 			result = bed.run(baseline, { cwd, timeout: 900_000 }).then(r => {
@@ -53,6 +53,27 @@ class Suites {
 			this.clean.set(key, result);
 		}
 		return result;
+	}
+
+	/** Runs a command in all copies at once. When all pass, that is its clean run as well. */
+	async together(beds: Testbed[], file: string): Promise<TestCommand | null> {
+		const [command] = this.commands(beds[0]!, file);
+		if (!command) return null;
+		const runs = await Promise.all(
+			beds.map(bed => {
+				const { baseline, cwd } = this.commands(bed, file)[0]!;
+				return bed.run(baseline, { cwd, timeout: 900_000 });
+			})
+		);
+		if (runs.some(r => r.code !== 0)) return null;
+		this.slowest = Math.max(this.slowest, ...runs.map(r => r.ms));
+		this.clean.set(this.key(beds[0]!, command), Promise.resolve(runs[0]!));
+		return command;
+	}
+
+	// Commands name files by full path, which differs between copies.
+	private key(bed: Testbed, { baseline, cwd }: TestCommand): string {
+		return `${cwd}\0${baseline.replaceAll(bed.dir, '')}`;
 	}
 
 	get limit(): number {
@@ -67,6 +88,13 @@ class Suites {
 			this.chosen.set(file, result);
 		}
 		return result;
+	}
+
+	/** The command to try a bug with before it is known whether the tests load the file. */
+	async firstGreen(bed: Testbed, file: string): Promise<TestCommand | undefined> {
+		for (const command of this.commands(bed, file))
+			if ((await this.baseline(bed, command)).code === 0) return command;
+		return undefined;
 	}
 
 	private async choose(bed: Testbed, file: string): Promise<TestCommand | null> {
@@ -129,6 +157,7 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 	const files = [...new Set(bugs.map(b => b.file))];
 	const suites = new Suites(files, options, repo.scope);
 	const broken = new Map<string, string>();
+	const shared = beds.length > 1 ? await suites.together(beds, files[0]!) : null;
 	let usual: TestCommand | undefined;
 	for (const file of files) {
 		let problem = 'Found no way to run tests. Pass one with --test.';
@@ -147,7 +176,7 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 	if (!usual) throw new UserError([...broken.values()][0]!);
 	if (broken.size) notes.push(`Skipped ${broken.size} files. ${[...broken.values()][0]}`);
 
-	if (beds.length > 1) {
+	if (beds.length > 1 && usual.label !== shared?.label) {
 		// Suites that share a port or a database fail only side by side, which would look like a catch.
 		const runs = await Promise.all(
 			beds.map(bed => {
@@ -189,27 +218,34 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			out.push({ guard: 'tests', verdict: 'not-run' });
 			return;
 		}
-		const check = async (guard: string, text: string, cwd: string, timeout: number) => {
+		const attempt = async (guard: string, text: string, cwd: string, timeout: number) => {
 			const r = await bed.with(planted, () => bed.run(text, { cwd, timeout }));
 			const verdict = r.timedOut ? 'timeout' : r.code === 0 ? 'missed' : 'caught';
 			const result: GuardResult = { guard, verdict };
 			if (verdict === 'caught') result.evidence = evidence(`${r.stdout}\n${r.stderr}`);
-			out.push(result);
 			return result;
 		};
-		const chosen = await suites.commandFor(bed, bug.file);
-		if (!chosen) out.push({ guard: 'tests', verdict: 'not-exercised' });
-		else {
+		const tryTests = ({ command, cwd }: TestCommand) =>
+			attempt('tests', command, cwd, suites.limit);
+		const firstCommand = (await suites.firstGreen(bed, bug.file))!;
+		let result = await tryTests(firstCommand);
+		if (result.verdict === 'missed') {
+			// Only a bug that slipped through raises the question whether the tests load the file.
+			const chosen = await suites.commandFor(bed, bug.file);
 			// Chosen on another copy, perhaps, so take this copy's version of the same command.
-			const { command, cwd } = suites.commands(bed, bug.file).find(c => c.label === chosen.label)!;
-			const result = await check('tests', command, cwd, suites.limit);
-			const probed = result.verdict === 'missed' ? await probe(bed, bug) : null;
+			const command = suites.commands(bed, bug.file).find(c => c.label === chosen?.label);
+			if (!command) result = { guard: 'tests', verdict: 'not-exercised' };
+			else if (command.label !== firstCommand.label) result = await tryTests(command);
+			const probed = command && result.verdict === 'missed' ? await probe(bed, bug) : null;
 			if (probed) {
-				const r = await bed.with(probed, () => bed.run(command, { cwd, timeout: suites.limit }));
+				const { command: text, cwd } = command!;
+				const r = await bed.with(probed, () => bed.run(text, { cwd, timeout: suites.limit }));
 				result.reached = r.code !== 0;
 			}
 		}
-		for (const { command, limit } of guards) await check(command, command, repo.scope, limit);
+		out.push(result);
+		for (const { command, limit } of guards)
+			out.push(await attempt(command, command, repo.scope, limit));
 		say(`planting bugs (${++done}/${bugs.length})`);
 	});
 	if (late)

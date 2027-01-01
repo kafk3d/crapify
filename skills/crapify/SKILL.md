@@ -5,7 +5,7 @@ description: Checks whether tests would notice a bug. Plants realistic bugs in a
 
 # crapify
 
-Passing tests prove little until something breaks and they notice. `crapifyme` breaks the code for you in a throwaway copy. It never changes the user's files.
+Passing tests prove little until something breaks and they notice. `crapifyme` breaks the code for you in a throwaway copy. It does not change the user's files.
 
 ## Close the gaps in the tests
 
@@ -16,6 +16,8 @@ Passing tests prove little until something breaks and they notice. `crapifyme` b
 3. Write a test for the correct behaviour, in the style of the existing tests. Name it after the behaviour, not after the planted bug. Take the expected value from the spec, the docs or the callers: if the current code looks wrong, tell the user instead of locking it in.
 4. Try the same bugs again: `npx crapifyme --bug <id>,<id> --json`. Repeat until they are caught.
 5. Run the project's normal test command once more and report what you added.
+
+`npx crapifyme fix` hands these steps to another agent and spends the user's plan or credit. You can write tests yourself, so use it only when the user asks for it.
 
 Do not change production code to make a bug go away. Some planted bugs make no difference to behaviour. When you can explain why, add the id to `.crapifyignore` with a short reason after `#`, and tell the user.
 
@@ -34,4 +36,4 @@ Do not change production code to make a bug go away. Some planted bugs make no d
 - Tests need a build or an ignored file: `--setup "npm run build"`, `--copy .env.test`.
 - "not tried within": raise `--budget <seconds>` or lower `--bugs <n>`.
 
-Exit codes: 0 done, 1 below `--fail-under <percent>`, 2 could not run.
+Exit codes: 0 done, 1 below `--fail-under <percent>`, 2 could not run, 3 no code to break in this change.
