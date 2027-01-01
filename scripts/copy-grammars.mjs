@@ -17,3 +17,10 @@ for (const [pkg, files] of Object.entries(grammars)) {
 	for (const file of files) copyFileSync(join(dir, file), join(out, file));
 	copyFileSync(join(dir, 'LICENSE'), join(out, `${pkg}.LICENSE`));
 }
+
+// This one is not published as WebAssembly, see vendor/README.md.
+for (const end of ['wasm', 'LICENSE'])
+	copyFileSync(
+		join(root, `vendor/tree-sitter-gdscript.${end}`),
+		join(out, `tree-sitter-gdscript.${end}`)
+	);

@@ -2,6 +2,13 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.3.0 (2027-01-01)
+
+- Godot: `npx crapifyme` works in games written in GDScript, with GUT, gdUnit4, or plain test scripts and scenes. 21 kinds of bugs, most of them only known from games
+- `--godot <path>` chooses the Godot to use
+- Large files are searched for places to break up to 15 times faster
+- Fixed: a repository with git submodules could not be tested, as their folders were empty in the copy. They now come along as they are on disk, uncommitted changes and nested ones included
+
 ## 2.2.1 (2027-01-01)
 
 - The action is called crapifyme on the GitHub Marketplace. Workflows keep using `kafk3d/crapify@v2`

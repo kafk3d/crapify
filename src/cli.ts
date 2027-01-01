@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import pc from 'picocolors';
 import { installedAgents, parseAgent, versionOf } from './agents.ts';
 import { deviousBugs, roomiest } from './devious.ts';
 import { fixTests } from './fix.ts';
+import { inGame, isGodot } from './godot.ts';
 import { historyBugs } from './history.ts';
 import { applyPatch, candidates, pick } from './plant.ts';
 import { cleanUp, run } from './proc.ts';
@@ -73,6 +74,7 @@ Tests
   --guard <command>          another check to try, such as "npx tsc --noEmit" (repeatable)
   --setup <command>          run once in the copy first, such as "npm run build"
   --copy <path>              bring an ignored file into the copy (repeatable)
+  --godot <path>             which Godot to use (default: the one that fits the project)
   --jobs <n>                 copies to test in parallel
   --budget <seconds>         stop planting after this long (300)
 
@@ -117,6 +119,7 @@ const options = {
 	guard: { type: 'string', multiple: true },
 	setup: { type: 'string' },
 	copy: { type: 'string', multiple: true },
+	godot: { type: 'string' },
 	jobs: { type: 'string' },
 	budget: { type: 'string' },
 	with: { type: 'string' },
@@ -193,7 +196,7 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 		if (flags.from) throw new UserError('--from supports only "history"');
 		const find = async (c: Cover) => {
 			const found: Bug[] = [];
-			for (const [file, lines] of c.lines)
+			for (const [file, lines] of await inGame(repo, c.lines))
 				found.push(...(await candidates(file, await repo.show(c.head, file), lines)));
 			return found.filter(b => !ignored(b));
 		};
@@ -206,9 +209,11 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 		}
 		if (!found.length)
 			throw new NothingToBreak(
-				'Found nothing to break. crapify works on JavaScript, TypeScript and Python code.'
+				'Found nothing to break. crapify works on JavaScript, TypeScript, Python and GDScript code.'
 			);
-		bugs = pick(found, limit, seed);
+		// Godot refuses some of them later, as types are checked there.
+		const spare = found.some(b => isGodot(b.file)) ? limit * 4 : 0;
+		bugs = pick(found, limit + spare, seed);
 		title = cover!.title;
 	}
 	const { results, notes } = await runTests(repo, bugs, {
@@ -217,6 +222,7 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 		copy: flags.copy,
 		setup: flags.setup,
 		jobs: flags.jobs ? Math.max(1, number(flags, 'jobs', 1)) : undefined,
+		limit: flags.bug ? undefined : limit,
 		budgetMs: number(flags, 'budget', 300) * 1000,
 		onProgress: progress
 	});
@@ -439,6 +445,7 @@ async function main(): Promise<number> {
 	}
 	const { values: flags, positionals } = parsed;
 	const [command = 'tests', id, extra] = positionals;
+	if (flags.godot) process.env['CRAPIFY_GODOT'] = resolve(flags.godot);
 	if (flags.version) {
 		console.log(version);
 		return 0;

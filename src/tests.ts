@@ -1,4 +1,6 @@
 import { availableParallelism } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { compiling, GodotSuite, Graph, projectOf } from './godot.ts';
 import { langOf } from './parse.ts';
 import { pool, type RunResult } from './proc.ts';
 import type { Repo } from './repo.ts';
@@ -13,6 +15,8 @@ export interface TestOptions {
 	copy?: string[];
 	setup?: string;
 	jobs?: number;
+	/** How many bugs to try, when more are given to make up for those that do not compile. */
+	limit?: number;
 	budgetMs: number;
 	onProgress?: (text: string) => void;
 }
@@ -32,10 +36,18 @@ class Suites {
 	/** Which tests get to which bug, by clean run. */
 	private readonly visits = new Map<string, Map<string, Set<string>>>();
 	private readonly fair = new Map<string, Promise<boolean>>();
+	private readonly godot: Map<string, GodotSuite | null>;
 	/** Slowest clean run so far, which sets the time limits. */
 	slowest = 0;
 
-	constructor(files: string[], options: TestOptions, scope: string, scout: Scout) {
+	constructor(
+		files: string[],
+		options: TestOptions,
+		scope: string,
+		scout: Scout,
+		godot: Map<string, GodotSuite | null>
+	) {
+		this.godot = godot;
 		this.files = files;
 		this.options = options;
 		this.scope = scope;
@@ -43,7 +55,7 @@ class Suites {
 	}
 
 	commands(bed: Testbed, file: string): TestCommand[] {
-		return testCommands(bed, file, this.files, this.options.test, this.scope);
+		return testCommands(bed, file, this.files, this.options.test, this.scope, this.godot);
 	}
 
 	baseline(bed: Testbed, command: TestCommand): Promise<RunResult> {
@@ -68,9 +80,15 @@ class Suites {
 		if (!this.scout.files.size) return null;
 		const r = await bed.with(this.scout.files, () => bed.run(baseline, { cwd, timeout: 900_000 }));
 		const seen = this.scout.take(bed, cwd);
-		if (r.code !== 0) return null;
+		if (r.code !== 0 && !command.suite) return null;
+		if (command.again && Object.keys(command.suite!.state.red).length)
+			r.code = (await bed.run(command.again, { cwd, timeout: 900_000 })).code;
 		this.visits.set(this.key(bed, command), seen);
 		return r;
+	}
+
+	isMarked(bug: Bug): boolean {
+		return this.scout.marked.has(bug.id);
 	}
 
 	/** Tests known to get to the bug. Undefined when none was seen there, which proves nothing. */
@@ -93,7 +111,7 @@ class Suites {
 	/** Runs a command in all copies at once. When all pass, that is its clean run as well. */
 	async together(beds: Testbed[], file: string): Promise<TestCommand | null> {
 		const [command] = this.commands(beds[0]!, file);
-		if (!command) return null;
+		if (!command || command.suite) return null;
 		const runs = await Promise.all(
 			beds.map((bed, i) => {
 				if (i === 0) return this.observe(bed, command);
@@ -176,15 +194,50 @@ const explain = (label: string, r: RunResult): string =>
 export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 	const notes: string[] = [];
 	const say = options.onProgress ?? (() => {});
-	const cores = Math.min(4, availableParallelism() >> 1);
+	const games = new Set(bugs.filter(b => langOf(b.file) === 'gdscript').map(b => b.file));
+	// A game takes more memory and processor than a unit test does.
+	const cores = Math.min(games.size ? 2 : 4, availableParallelism() >> 1);
 	const jobs = Math.max(1, Math.min(options.jobs ?? cores, bugs.length));
 	say('copying the project');
 	let beds = await Promise.all(Array.from({ length: jobs }, () => Testbed.create(repo, options)));
 	const first = beds[0]!;
+	if (first.missing.length)
+		notes.push(
+			`Not checked out, so empty in the copy: ${first.missing.join(', ')}. Get it with: git submodule update --init --recursive`
+		);
+
+	const godot = new Map<string, GodotSuite | null>();
+	if (games.size) {
+		const known = await repo.files(repo.snapshot);
+		for (const project of new Set([...games].map(f => projectOf(first.dir, dirname(f))))) {
+			if (project === null) continue;
+			const mine = bugs.filter(
+				b => games.has(b.file) && projectOf(first.dir, dirname(b.file)) === project
+			);
+			say('checking that Godot accepts the bugs');
+			const good = new Set(await compiling(first, project, mine));
+			bugs = bugs.filter(b => !mine.includes(b) || good.has(b));
+			const inside = (f: string) => relative(project || '.', f);
+			const graph = new Graph(
+				join(first.dir, project),
+				known.filter(f => !inside(f).startsWith('..')).map(inside)
+			);
+			godot.set(
+				project,
+				GodotSuite.create(
+					graph,
+					[...new Set(mine.map(b => inside(b.file)))],
+					Math.round(options.budgetMs / 2)
+				)
+			);
+		}
+	}
+	// Of a game there are spare bugs, as it is not known yet which ones its tests get to.
+	bugs = bugs.filter((b, i) => games.has(b.file) || i < (options.limit ?? Infinity));
 
 	say('running the tests without bugs');
 	const files = [...new Set(bugs.map(b => b.file))];
-	const suites = new Suites(files, options, repo.scope, await Scout.create(first, bugs));
+	const suites = new Suites(files, options, repo.scope, await Scout.create(first, bugs), godot);
 	const broken = new Map<string, string>();
 	const shared = beds.length > 1 ? await suites.together(beds, files[0]!) : null;
 	let usual: TestCommand | undefined;
@@ -202,10 +255,39 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 		}
 		if (!green) broken.set(file, problem);
 	}
-	if (!usual) throw new UserError([...broken.values()][0]!);
-	if (broken.size) notes.push(`Skipped ${broken.size} files. ${[...broken.values()][0]}`);
+	if (!usual) throw new UserError([...broken.values()].slice(0, 1).concat(notes).join('\n'));
+	if (broken.size)
+		notes.push(
+			`Skipped ${broken.size} ${broken.size === 1 ? 'file' : 'files'}. ${[...broken.values()][0]}`
+		);
 
-	if (beds.length > 1 && usual.label !== shared?.label) {
+	if (games.size) {
+		const told: Bug[] = [];
+		for (const bug of bugs) {
+			const command = broken.has(bug.file) ? null : await suites.firstGreen(first, bug.file);
+			if (command?.suite && suites.isMarked(bug)) {
+				const { green, skipped } = command.suite.state;
+				const there = suites.visitors(first, command, bug) ?? [];
+				// Only a test that was left out could tell, so this one would say nothing.
+				if (!there.some(t => t in green) && (there.length || skipped.length)) continue;
+			}
+			told.push(bug);
+		}
+		if (!told.length)
+			throw new UserError(
+				[
+					'No test that passes here gets to this code. Allow more time with --budget.',
+					...notes
+				].join('\n')
+			);
+		if (told.length < Math.min(bugs.length, options.limit ?? Infinity))
+			notes.push(
+				`Planted ${told.length} ${told.length === 1 ? 'bug' : 'bugs'} only, as the tests that were left out are the only ones that get to the other places.`
+			);
+		bugs = told.slice(0, options.limit);
+	}
+
+	if (beds.length > 1 && !usual.suite && usual.label !== shared?.label) {
 		// Suites that share a port or a database fail only side by side, which would look like a catch.
 		const runs = await Promise.all(
 			beds.map(bed => {
@@ -313,6 +395,11 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			out.push({ guard: 'tests', verdict: 'not-run' });
 			return;
 		}
+		const runGuards = async () => {
+			for (const { command, limit } of guards)
+				out.push((await attempt(bug, bed, command, { command, cwd: repo.scope }, limit)).result);
+			say(`planting bugs (${++done}/${bugs.length})`);
+		};
 		const run = ({ command, cwd }: TestCommand) => bed.run(command, { cwd, timeout: suites.limit });
 		let ran: string | undefined;
 		const tryTests = async (command: Pick<TestCommand, 'command' | 'cwd'>) => {
@@ -322,6 +409,22 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 		};
 		const firstCommand = (await suites.firstGreen(bed, bug.file))!;
 		const visitors = suites.visitors(bed, firstCommand, bug);
+		if (firstCommand.suite && suites.isMarked(bug)) {
+			const { cwd, suite } = firstCommand;
+			const { green, skipped } = suite.state;
+			const there = (visitors ?? []).filter(t => t in green);
+			if (there.length) {
+				const text = firstCommand.only!(there);
+				let tried = await tryTests({ command: text, cwd });
+				if (tried.verdict !== 'missed' && !(await suites.passAlone(bed, text, cwd)))
+					tried = await tryTests(firstCommand);
+				out.push(tried.verdict === 'missed' ? { ...tried, reached: true } : tried);
+			} else if (visitors?.length || skipped.length)
+				out.push({ guard: 'tests', verdict: 'not-run' });
+			else out.push({ guard: 'tests', verdict: 'missed', reached: false });
+			await runGuards();
+			return;
+		}
 		let result: GuardResult | undefined;
 		if (visitors?.length && firstCommand.only) {
 			// The tests that get there are the ones that can notice, and a fraction of the whole suite.
@@ -352,11 +455,13 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			}
 		}
 		out.push(result);
-		for (const { command, limit } of guards)
-			out.push((await attempt(bug, bed, command, { command, cwd: repo.scope }, limit)).result);
-		say(`planting bugs (${++done}/${bugs.length})`);
+		await runGuards();
 	});
 	await confirm();
+	for (const suite of godot.values()) {
+		const note = suite?.note();
+		if (note) notes.push(note);
+	}
 	if (late)
 		notes.push(
 			`${late} bugs were not tried within ${options.budgetMs / 1000} seconds. Allow more with --budget.`

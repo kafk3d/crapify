@@ -1,6 +1,6 @@
 ---
 name: crapify
-description: Checks whether tests would notice a bug. Plants realistic bugs in a copy of the repo, reports which ones the tests miss, and guides you to close the gaps. Use after writing or changing tests for JavaScript, TypeScript or Python, when asked if tests are any good, or to measure how many bugs an AI code reviewer misses.
+description: Checks whether tests would notice a bug. Plants realistic bugs in a copy of the repo, reports which ones the tests miss, and guides you to close the gaps. Use after writing or changing tests for JavaScript, TypeScript, Python or Godot (GDScript), when asked if tests are any good, or to measure how many bugs an AI code reviewer misses.
 ---
 
 # crapify
@@ -34,6 +34,7 @@ Do not change production code to make a bug go away. Some planted bugs make no d
 
 - Tests are red without bugs: fix that first, or pass the right command with `--test "<command>"`.
 - Tests need a build or an ignored file: `--setup "npm run build"`, `--copy .env.test`.
+- Godot games: run it in the folder with `project.godot`. Tests that need a window are left out, and a note says how many.
 - "not tried within": raise `--budget <seconds>` or lower `--bugs <n>`.
 
 Exit codes: 0 done, 1 below `--fail-under <percent>`, 2 could not run, 3 no code to break in this change.

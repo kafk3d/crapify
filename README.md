@@ -38,7 +38,7 @@ Green tests say that nothing broke. They do not say that anyone would notice if 
 | 🆓 **Free and local** | Testing your tests needs no account and no tokens |
 | 🤖 **Made for agents** | A skill, `--json` everywhere, and exit codes that mean something |
 
-It works on JavaScript, TypeScript and Python. It is free and runs on your machine. You need Node 22.12 or newer and a git repository whose tests pass.
+It works on JavaScript, TypeScript, Python and Godot games (GDScript). It is free and runs on your machine. You need Node 22.12 or newer and a git repository whose tests pass.
 
 ## Which bugs do my tests miss?
 
@@ -55,6 +55,17 @@ npx crapifyme --fail-under 80               # for CI
 It finds Vitest, Jest, pytest, unittest and `npm test` by itself. For anything else, pass `--test "<command>"`.
 
 With Vitest, Jest and pytest it first tries the tests that get to the broken line, and runs the rest only when those stay green. Other runners start from the top for each bug, so a slow suite takes its time: lower `--bugs`, or point `--test` at the part that matters.
+
+### Godot games
+
+Run the same `npx crapifyme` in the folder of your game. It knows mistakes that only games have: a forgotten `delta`, a signal that nobody connects, `duplicate()` missing so that all enemies share their health, no check of `is_multiplayer_authority()`.
+
+- Tests written with GUT or gdUnit4 are found by what they extend. So are plain scripts and scenes named `test_*.gd` or `*_test.gd` that end with `quit(1)` when something is wrong
+- Each run gets an empty home folder, so your savegames in `user://` are never read or changed
+- Files that git ignores come along when your scripts name them, such as baked light or translations. Files that look like secrets do not
+- Bugs that Godot would not compile are left out. So is code that only your own tools load
+- It picks the Godot that fits `project.godot`. Choose another one with `--godot <path>`
+- It checks logic such as damage, saving or the inventory. Whether a jump feels right is still up to you
 
 ## Write the missing tests
 

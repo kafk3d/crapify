@@ -1,4 +1,4 @@
-export type Lang = 'typescript' | 'tsx' | 'javascript' | 'python';
+export type Lang = 'typescript' | 'tsx' | 'javascript' | 'python' | 'gdscript';
 
 export type Source = 'catalog' | 'history' | 'devious';
 
