@@ -115,6 +115,25 @@ it('has borders', () => {
 		]);
 	});
 
+	it('tries all tests before it says that nobody noticed', async () => {
+		const dir = project({
+			'src/small.js': 'export function small(a) {\n\treturn a < 10;\n}\n',
+			// Imports the file, and so the only one that the runner takes for related.
+			'test/near.test.js': `import { expect, it } from 'vitest';
+import { small } from '../src/small.js';
+it('works', () => expect(small(1)).toBe(true));
+`,
+			'test/far.test.js': `import { execFileSync } from 'node:child_process';
+import { expect, it } from 'vitest';
+it('has a border', () => {
+	const code = 'import("./src/small.js").then(m => console.log(m.small(10)))';
+	expect(execFileSync('node', ['-e', code], { encoding: 'utf8' })).toBe('false\\n');
+});
+`
+		});
+		expect(await verdicts(dir)).toEqual([['boundary-shifted', 'caught', undefined]]);
+	});
+
 	// CI has pytest, so that this never goes unnoticed there.
 	it.skipIf(!process.env['GITHUB_ACTIONS'] && !hasPytest)('runs pytest', async () => {
 		const dir = makeRepo([

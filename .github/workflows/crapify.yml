@@ -24,6 +24,7 @@ jobs:
       - uses: ./
         with:
           bugs: '4'
+          budget: '600'
           copy: grammars
         env:
           CRAPIFY_COMMAND: node ${{ github.workspace }}/dist/cli.js

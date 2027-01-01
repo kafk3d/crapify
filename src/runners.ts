@@ -12,6 +12,8 @@ export interface TestCommand {
 	cwd: string;
 	/** Runs only these tests, named the way the runner names them, when it can do that. */
 	only?: (tests: string[]) => string;
+	/** Every test, when `command` leaves out those that do not import the file. */
+	whole?: string;
 }
 
 const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
@@ -79,7 +81,8 @@ function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): T
 	const related = (
 		label: string,
 		build: (targets: string) => string,
-		only: (tests: string) => string
+		only: (tests: string) => string,
+		whole: string
 	) => {
 		const own = files.filter(
 			f => langOf(f) !== 'python' && (cwd === '' || f.startsWith(`${cwd}/`))
@@ -90,7 +93,8 @@ function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): T
 			command: build(targets([file])),
 			baseline: build(targets(own)),
 			cwd,
-			only: tests => only(tests.map(quote).join(' '))
+			only: tests => only(tests.map(quote).join(' ')),
+			whole
 		});
 	};
 	if (uses('vitest'))
@@ -99,7 +103,8 @@ function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): T
 			t =>
 				`npx --no-install vitest related ${t} --run --bail=1 --passWithNoTests ${flags('vitest')} --coverage.enabled=false`,
 			t =>
-				`npx --no-install vitest run ${t} --bail=1 --passWithNoTests ${flags('vitest')} --coverage.enabled=false`
+				`npx --no-install vitest run ${t} --bail=1 --passWithNoTests ${flags('vitest')} --coverage.enabled=false`,
+			`npx --no-install vitest run --bail=1 --passWithNoTests ${flags('vitest')} --coverage.enabled=false`
 		);
 	else if (uses('jest'))
 		related(
@@ -107,7 +112,8 @@ function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): T
 			t =>
 				`npx --no-install jest --findRelatedTests ${t} --bail --passWithNoTests --watchman=false ${flags('jest')} --coverage=false`,
 			t =>
-				`npx --no-install jest --bail --passWithNoTests --watchman=false ${flags('jest')} --coverage=false --runTestsByPath ${t}`
+				`npx --no-install jest --bail --passWithNoTests --watchman=false ${flags('jest')} --coverage=false --runTestsByPath ${t}`,
+			`npx --no-install jest --bail --passWithNoTests --watchman=false ${flags('jest')} --coverage=false`
 		);
 	// `npm test` often type-checks and lints as well; a script that only runs tests is quicker.
 	else if (!/^[^&|;]*$/.test(script))

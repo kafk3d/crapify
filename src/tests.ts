@@ -153,6 +153,13 @@ async function probe(bed: Testbed, bug: Bug): Promise<Map<string, string> | null
 	return source === null ? null : new Map([[bug.file, source]]);
 }
 
+/** How many test files took part, as Vitest and Jest sum it up. */
+const testFiles = (r: RunResult): string | undefined =>
+	/^\s*Test (?:Files .*\((\d+)\)|Suites:.* (\d+) total)/m
+		.exec(`${r.stdout}\n${r.stderr}`)
+		?.slice(1)
+		.find(Boolean);
+
 function evidence(output: string): string | undefined {
 	const line = output
 		.split('\n')
@@ -227,9 +234,75 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 	}
 
 	const results = new Map<string, GuardResult[]>();
+	/**
+	 * Runners pick tests by what they import, so a test that starts the program as a process of its
+	 * own is left out. Before anything counts as missed, the whole suite gets a try.
+	 */
+	const confirm = async () => {
+		let unsure = 0;
+		const open = doubts.filter(d => results.get(d.bug.id)![0]!.verdict !== 'caught');
+		for (const key of new Set(open.map(d => `${d.cwd}\0${d.whole}`))) {
+			const [cwd, command] = key.split('\0') as [string, string];
+			let group = open.filter(d => d.cwd === cwd && d.whole === command);
+			if (performance.now() > deadline) {
+				unsure += group.length;
+				continue;
+			}
+			say('trying the missed bugs on all tests');
+			let copies = beds.slice(0, group.length);
+			const clean = (bed: Testbed) => bed.run(command, { cwd, timeout: 900_000 });
+			let runs = await Promise.all(copies.map(clean));
+			if (copies.length > 1 && runs.some(r => r.code !== 0)) {
+				copies = [first];
+				runs = [await clean(first)];
+			}
+			if (runs.some(r => r.code !== 0)) {
+				unsure += group.length;
+				continue;
+			}
+			const all = testFiles(runs[0]!);
+			group = group.filter(d => !all || d.ran !== all);
+			const timeout = Math.max(...runs.map(r => r.ms)) * 4 + 15_000;
+			await pool(group, copies, async ({ bug }, bed) => {
+				if (performance.now() > deadline) {
+					unsure++;
+					return;
+				}
+				const out = results.get(bug.id)!;
+				const { result } = await attempt(bug, bed, 'tests', { command, cwd }, timeout);
+				if (result.verdict !== 'missed') {
+					out[0] = result;
+					return;
+				}
+				if (out[0]!.reached) return;
+				const probed = await probe(bed, bug);
+				const r = probed && (await bed.with(probed, () => bed.run(command, { cwd, timeout })));
+				if (r && r.code !== 0) out[0] = { ...result, reached: true };
+			});
+		}
+		if (unsure)
+			notes.push(
+				`${unsure} missed bugs were tried only on the tests that import the file, not on the whole suite.`
+			);
+	};
 	const deadline = performance.now() + options.budgetMs;
 	let done = 0;
 	let late = 0;
+	/** Bugs that got past the tests that import the file, which says little about all others. */
+	const doubts: { bug: Bug; cwd: string; whole: string; ran?: string }[] = [];
+	const attempt = async (
+		bug: Bug,
+		bed: Testbed,
+		guard: string,
+		{ command, cwd }: Pick<TestCommand, 'command' | 'cwd'>,
+		timeout: number
+	) => {
+		const r = await bed.with(bed.patched(bug.patches)!, () => bed.run(command, { cwd, timeout }));
+		const verdict = r.timedOut ? 'timeout' : r.code === 0 ? 'missed' : 'caught';
+		const result: GuardResult = { guard, verdict };
+		if (verdict === 'caught') result.evidence = evidence(`${r.stdout}\n${r.stderr}`);
+		return { result, ran: testFiles(r) };
+	};
 	await pool(bugs, beds, async (bug, bed) => {
 		const out: GuardResult[] = [];
 		results.set(bug.id, out);
@@ -240,16 +313,13 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			out.push({ guard: 'tests', verdict: 'not-run' });
 			return;
 		}
-		const attempt = async (guard: string, text: string, cwd: string, timeout: number) => {
-			const r = await bed.with(planted, () => bed.run(text, { cwd, timeout }));
-			const verdict = r.timedOut ? 'timeout' : r.code === 0 ? 'missed' : 'caught';
-			const result: GuardResult = { guard, verdict };
-			if (verdict === 'caught') result.evidence = evidence(`${r.stdout}\n${r.stderr}`);
-			return result;
-		};
 		const run = ({ command, cwd }: TestCommand) => bed.run(command, { cwd, timeout: suites.limit });
-		const tryTests = ({ command, cwd }: Pick<TestCommand, 'command' | 'cwd'>) =>
-			attempt('tests', command, cwd, suites.limit);
+		let ran: string | undefined;
+		const tryTests = async (command: Pick<TestCommand, 'command' | 'cwd'>) => {
+			const tried = await attempt(bug, bed, 'tests', command, suites.limit);
+			ran = tried.ran;
+			return tried.result;
+		};
 		const firstCommand = (await suites.firstGreen(bed, bug.file))!;
 		const visitors = suites.visitors(bed, firstCommand, bug);
 		let result: GuardResult | undefined;
@@ -264,6 +334,8 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 		// Only all of them together can say that nobody notices.
 		result ??= await tryTests(firstCommand);
 		if (result.verdict === 'missed') {
+			if (firstCommand.whole)
+				doubts.push({ bug, cwd: firstCommand.cwd, whole: firstCommand.whole, ran });
 			// A visit during the clean run only counts for a command that runs those same tests.
 			const loaded = visitors && firstCommand.command === firstCommand.baseline;
 			const chosen = loaded ? firstCommand : await suites.commandFor(bed, bug.file);
@@ -281,9 +353,10 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 		}
 		out.push(result);
 		for (const { command, limit } of guards)
-			out.push(await attempt(command, command, repo.scope, limit));
+			out.push((await attempt(bug, bed, command, { command, cwd: repo.scope }, limit)).result);
 		say(`planting bugs (${++done}/${bugs.length})`);
 	});
+	await confirm();
 	if (late)
 		notes.push(
 			`${late} bugs were not tried within ${options.budgetMs / 1000} seconds. Allow more with --budget.`
