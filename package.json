@@ -1,11 +1,8 @@
 {
-  "name": "crapifyme",
+  "name": "someone-elses-project",
   "version": "2.1.0",
   "description": "Plants realistic bugs in a copy of your repo and shows who misses them: your tests, your type checker, or your AI code reviewer.",
   "type": "module",
-  "bin": {
-    "crapifyme": "dist/cli.js"
-  },
   "files": [
     "dist",
     "grammars",
