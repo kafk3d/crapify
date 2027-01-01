@@ -1,0 +1,118 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { langOf } from './parse.ts';
+import type { Testbed } from './testbed.ts';
+
+export interface TestCommand {
+	label: string;
+	/** Tests for one file, or the whole suite when the runner cannot narrow it down. */
+	command: string;
+	/** The same for all files of the run. Green here means green for each of them. */
+	baseline: string;
+	cwd: string;
+}
+
+const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
+
+/** Folders from the file's own up to the repository root, nearest first. */
+function parents(file: string): string[] {
+	const dirs: string[] = [];
+	for (let dir = dirname(file); dir !== '.'; dir = dirname(dir)) dirs.push(dir);
+	return [...dirs, ''];
+}
+
+const suite = (label: string, command: string, cwd: string): TestCommand => ({
+	label,
+	command,
+	baseline: command,
+	cwd
+});
+
+/** Ways to test one file, fastest first. The first one that notices a crash in it is used. */
+export function testCommands(
+	bed: Testbed,
+	file: string,
+	files: string[],
+	custom?: string,
+	scope = ''
+): TestCommand[] {
+	if (custom) {
+		const command = custom.replaceAll('{file}', quote(join(bed.dir, file)));
+		return [suite(custom, command, scope)];
+	}
+	return langOf(file) === 'python' ? pythonCommands(bed, file) : nodeCommands(bed, file, files);
+}
+
+const manifestDir = (bed: Testbed, file: string): string | undefined =>
+	parents(file).find(dir => existsSync(join(bed.dir, dir, 'package.json')));
+
+interface Manifest {
+	scripts?: Record<string, string>;
+	dependencies?: Record<string, string>;
+	devDependencies?: Record<string, string>;
+}
+
+function nodeCommands(bed: Testbed, file: string, files: string[]): TestCommand[] {
+	let cwd = manifestDir(bed, file);
+	// A nested package.json without tests of its own belongs to a suite further up.
+	for (; cwd !== undefined; cwd = cwd ? manifestDir(bed, cwd) : undefined) {
+		const found = commandsIn(bed, cwd, file, files);
+		if (found.length) return found;
+	}
+	return [];
+}
+
+function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): TestCommand[] {
+	const manifest: Manifest = JSON.parse(readFileSync(join(bed.dir, cwd, 'package.json'), 'utf8'));
+	const scripts = manifest.scripts ?? {};
+	const script = scripts['test'] ?? '';
+	const commands: TestCommand[] = [];
+	const uses = (tool: string) =>
+		[manifest.dependencies, manifest.devDependencies].some(d => d && tool in d) ||
+		new RegExp(`\\b${tool}\\b`).test(script);
+	const flags = (tool: string) =>
+		(new RegExp(`^${tool}\\b([^&|;]*)$`).exec(script)?.[1] ?? '')
+			.replace(/(^|\s)(run|watch|--run|--watch(All)?|--coverage)(?=\s|$)/g, ' ')
+			.trim();
+	const related = (label: string, build: (targets: string) => string) => {
+		const own = files.filter(
+			f => langOf(f) !== 'python' && (cwd === '' || f.startsWith(`${cwd}/`))
+		);
+		const targets = (list: string[]) => list.map(f => quote(join(bed.dir, f))).join(' ');
+		commands.push({ label, command: build(targets([file])), baseline: build(targets(own)), cwd });
+	};
+	if (uses('vitest'))
+		related(
+			'vitest',
+			t =>
+				`npx --no-install vitest related ${t} --run --bail=1 --passWithNoTests ${flags('vitest')}`
+		);
+	else if (uses('jest'))
+		related(
+			'jest',
+			t =>
+				`npx --no-install jest --findRelatedTests ${t} --bail --passWithNoTests --watchman=false ${flags('jest')}`
+		);
+	// `npm test` often type-checks and lints as well; a script that only runs tests is quicker.
+	else if (!/^[^&|;]*$/.test(script))
+		for (const [name, text] of Object.entries(scripts))
+			if (
+				/^(test|unit)/.test(name) &&
+				name !== 'test' &&
+				/^[^&|;]*(--test\b|\b(mocha|ava|tap|bun test)\b)[^&|;]*$/.test(text)
+			)
+				commands.push(suite(`npm run ${name}`, `npm run --silent ${name}`, cwd));
+	if (script && !/no test specified/.test(script))
+		commands.push(suite('npm test', 'npm test --silent', cwd));
+	return commands;
+}
+
+function pythonCommands(bed: Testbed, file: string): TestCommand[] {
+	const config = ['pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini', 'setup.py'];
+	const cwd = parents(file).find(d => config.some(c => existsSync(join(bed.dir, d, c)))) ?? '';
+	const python = quote(bed.python);
+	return [
+		suite('pytest', `${python} -m pytest -x -q -p no:cacheprovider`, cwd),
+		suite('unittest', `${python} -m unittest discover -f`, cwd)
+	];
+}
