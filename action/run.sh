@@ -34,7 +34,7 @@ while IFS= read -r path; do
 done <<<"$COPY"
 
 code=0
-"${crapify[@]}" "${args[@]}" >"$out/report.json" || code=$?
+CRAPIFY_PROGRESS=1 "${crapify[@]}" "${args[@]}" >"$out/report.json" || code=$?
 if [[ $code == 3 ]]; then
 	echo "::notice::crapify found no JavaScript, TypeScript or Python code to break in this change"
 	printf 'planted=0\nmissed=0\nscore=\n' >>"$GITHUB_OUTPUT"

@@ -69,6 +69,13 @@ class Suites {
 		return result;
 	}
 
+	/** The command to try a bug with before it is known whether the tests load the file. */
+	async firstGreen(bed: Testbed, file: string): Promise<TestCommand | undefined> {
+		for (const command of this.commands(bed, file))
+			if ((await this.baseline(bed, command)).code === 0) return command;
+		return undefined;
+	}
+
 	private async choose(bed: Testbed, file: string): Promise<TestCommand | null> {
 		for (const command of this.commands(bed, file)) {
 			if ((await this.baseline(bed, command)).code !== 0) continue;
@@ -189,27 +196,34 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			out.push({ guard: 'tests', verdict: 'not-run' });
 			return;
 		}
-		const check = async (guard: string, text: string, cwd: string, timeout: number) => {
+		const attempt = async (guard: string, text: string, cwd: string, timeout: number) => {
 			const r = await bed.with(planted, () => bed.run(text, { cwd, timeout }));
 			const verdict = r.timedOut ? 'timeout' : r.code === 0 ? 'missed' : 'caught';
 			const result: GuardResult = { guard, verdict };
 			if (verdict === 'caught') result.evidence = evidence(`${r.stdout}\n${r.stderr}`);
-			out.push(result);
 			return result;
 		};
-		const chosen = await suites.commandFor(bed, bug.file);
-		if (!chosen) out.push({ guard: 'tests', verdict: 'not-exercised' });
-		else {
+		const tryTests = ({ command, cwd }: TestCommand) =>
+			attempt('tests', command, cwd, suites.limit);
+		const firstCommand = (await suites.firstGreen(bed, bug.file))!;
+		let result = await tryTests(firstCommand);
+		if (result.verdict === 'missed') {
+			// Only a bug that slipped through raises the question whether the tests load the file.
+			const chosen = await suites.commandFor(bed, bug.file);
 			// Chosen on another copy, perhaps, so take this copy's version of the same command.
-			const { command, cwd } = suites.commands(bed, bug.file).find(c => c.label === chosen.label)!;
-			const result = await check('tests', command, cwd, suites.limit);
-			const probed = result.verdict === 'missed' ? await probe(bed, bug) : null;
+			const command = suites.commands(bed, bug.file).find(c => c.label === chosen?.label);
+			if (!command) result = { guard: 'tests', verdict: 'not-exercised' };
+			else if (command.label !== firstCommand.label) result = await tryTests(command);
+			const probed = command && result.verdict === 'missed' ? await probe(bed, bug) : null;
 			if (probed) {
-				const r = await bed.with(probed, () => bed.run(command, { cwd, timeout: suites.limit }));
+				const { command: text, cwd } = command!;
+				const r = await bed.with(probed, () => bed.run(text, { cwd, timeout: suites.limit }));
 				result.reached = r.code !== 0;
 			}
 		}
-		for (const { command, limit } of guards) await check(command, command, repo.scope, limit);
+		out.push(result);
+		for (const { command, limit } of guards)
+			out.push(await attempt(command, command, repo.scope, limit));
 		say(`planting bugs (${++done}/${bugs.length})`);
 	});
 	if (late)

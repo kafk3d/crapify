@@ -8,6 +8,7 @@ Versions follow [semantic versioning](https://semver.org).
 - A GitHub Action marks the bugs that no test notices in the diff of a pull request
 - `--md` shows the diff of each missed bug
 - Exit code 3 when a change has no code to break
+- Faster: a file whose bug is caught no longer needs a run of its own first
 - Fewer harmless bugs: null checks on values that are never falsy, arguments whose order makes no difference, `sys.version_info`, and the size at which a buffer gets tidied
 - Fixed: with `--devious`, a test that an agent placed in `node_modules` would have been written to your real packages for the length of one run
 

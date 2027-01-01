@@ -86,6 +86,9 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: write
+concurrency:
+  group: crapify-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   crapify:
     runs-on: ubuntu-latest
@@ -98,7 +101,7 @@ jobs:
       - uses: kafk3d/crapify@v2
 ```
 
-It plants bugs in the lines that the pull request changed, marks the ones that no test notices right in the diff, and keeps one comment up to date. No tokens or accounts are involved. Set `fail-under: 80` to turn it into a check. [All settings](https://github.com/kafk3d/crapify/blob/main/action.yml)
+It plants bugs in the lines that the pull request changed, marks the ones that no test notices right in the diff, and keeps one comment up to date. It needs no API key and no account. Set `fail-under: 80` to turn it into a check. [All settings](https://github.com/kafk3d/crapify/blob/main/action.yml)
 
 Use it with `pull_request`, not with `pull_request_target`, because it runs the tests of the pull request.
 

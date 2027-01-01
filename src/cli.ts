@@ -153,8 +153,12 @@ function number(
 }
 
 const live = process.stderr.isTTY;
+// Set by the GitHub Action, whose log would stay silent for minutes. Not meant for the tests it runs.
+const logged = process.env['CRAPIFY_PROGRESS'] === '1';
+delete process.env['CRAPIFY_PROGRESS'];
 const progress = (text: string): void => {
 	if (live) process.stderr.write(`\r\x1b[2K${pc.dim(`${text}…`)}`);
+	else if (logged) process.stderr.write(`${text}\n`);
 };
 const clearProgress = (): void => {
 	if (live) process.stderr.write('\r\x1b[2K');
