@@ -1,285 +1,84 @@
-# crapify.me
+# crapify
 
-A toolkit of oddly specific CLI utilities for developers and vibecoders
+**Crapify your code, see who notices**
 
-- [Installation](#installation)
-- [Quick Start](#quick-start)
-- [How It Works](#how-it-works)
-- [Configuration & Options](#configuration--options)
-  - [Global Options](#global-options)
-  - [Base64 Tool](#base64-tool)
-  - [Chars Tool](#chars-tool)
-  - [Comments Tool](#comments-tool)
-  - [Logs Tool](#logs-tool)
-  - [Imports Tool](#imports-tool)
-  - [SVG Tool](#svg-tool)
-  - [Deps Tool](#deps-tool)
-- [Usage Examples](#usage-examples)
-
-## Installation
+crapify plants realistic bugs in a copy of your repo. Then it shows you which ones your tests and your AI code reviewer let through.
 
 ```bash
-npm install -g crapifyme
-
-# or use it without installation:
 npx crapifyme
 ```
 
-## Quick Start
+![A run on a small Python library: the tests miss 3 of 8 planted bugs](https://raw.githubusercontent.com/kafk3d/crapify/main/docs/demo.svg)
+
+That is a real run on [itsdangerous](https://github.com/pallets/itsdangerous), a small and carefully tested library.
+
+It works on JavaScript, TypeScript and Python. It is free, runs on your machine, and never changes your files. You need Node 22.12 or newer and a git repository whose tests pass.
+
+## Which bugs do my tests miss?
+
+`npx crapifyme` takes the change you are working on, or recently changed code when there is none. It breaks one thing at a time in a throwaway copy and runs your tests. For every bug that nobody notices you learn whether the tests reach that line at all.
 
 ```bash
-# Base64 encoding (data URL + CSS formats)
-crapifyme base64 image.png
-
-# Unicode character detection and cleanup
-crapifyme chars --fix src/
-
-# Comment cleanup with preservation rules
-crapifyme comments src/
-
-# Console log cleanup
-crapifyme logs src/
-
-# Import optimization
-crapifyme imports src/
-
-# SVG optimization
-crapifyme svg assets/
-
-# Dependency analysis
-crapifyme deps
+npx crapifyme show 14d22e                   # the diff of one bug
+npx crapifyme --bug 14d22e                  # try it again after adding a test
+npx crapifyme --from history                # bring back bugs you have already fixed once
+npx crapifyme --guard "npx tsc --noEmit"    # see what your type checker adds
+npx crapifyme --fail-under 80               # for CI
 ```
 
-## How It Works
+It finds Vitest, Jest, pytest, unittest and `npm test` by itself. For anything else, pass `--test "<command>"`.
 
-Smart CLI tools with rule-based preservation systems, AST analysis, and multi-pass optimization. Each tool uses professional-grade libraries and includes safety features like version control detection and dry-run modes.
+## Which bugs does my AI reviewer miss?
 
-## Configuration & Options
-
-### Global Options
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--dry-run` | Preview changes without file modification | false |
-| `--force` | Bypass version control requirement | false |
-| `--verbose` | Detailed processing information | false |
-| `--quiet` | Suppress all output except errors | false |
-| `--json` | Machine-readable JSON output | false |
-
-### Base64 Tool
-
-**Image encoding and decoding with multiple output formats**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--css-only` | Output only CSS background-image format | false |
-| `--data-url-only` | Output only data URL format | false |
-| `--raw` | Output raw base64 string without data URL wrapper | false |
-| `--size-info` | Show detailed size analysis (original, base64, overhead) | false |
-| `-o, --output <path>` | Output file path for decode command | auto-generated |
-
-**Supported formats**: PNG, JPG, JPEG, SVG, GIF, WebP, BMP, ICO, TIFF, AVIF
-
-### Chars Tool
-
-**Unicode-to-ASCII transliteration and character detection**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--fix` | Automatically fix detected characters with ASCII replacements | false |
-| `--strict` | Enable strict mode (flag all non-ASCII characters) | false |
-| `--interactive` | Prompt for each replacement (requires --fix) | false |
-| `--severity <level>` | Minimum severity to report (low/medium/high/critical) | low |
-| `--show-context <number>` | Number of characters to show around each issue | 40 |
-| `--ignore-strings` | Ignore characters inside string literals | false |
-| `--ignore-comments` | Ignore characters inside comments | false |
-| `-e, --extensions <ext>` | File extensions to process | js,ts,jsx,tsx,vue,py |
-| `-x, --exclude <patterns>` | Glob exclusion patterns | none |
-
-### Comments Tool
-
-**Rule-based comment preservation and cleanup**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `-k, --keep <patterns>` | Custom preservation patterns (comma-separated) | none |
-| `-e, --extensions <ext>` | Target file extensions | js,ts,jsx,tsx,vue,svelte,astro,html,css,scss,less,sass |
-| `-x, --exclude <patterns>` | Glob exclusion patterns | none |
-| `--no-preserve-framework` | Disable framework directive preservation | false |
-| `--no-preserve-development` | Disable development keyword preservation | false |
-| `--no-preserve-tooling` | Disable tooling directive preservation | false |
-| `--no-preserve-documentation` | Disable JSDoc preservation | false |
-
-**Preserved patterns**: `TODO`, `FIXME`, `HACK`, `NOTE`, `@ts-ignore`, `eslint-disable`, JSDoc, framework directives
-
-### Logs Tool
-
-**Console log cleanup with selective preservation**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `-k, --keep <patterns>` | Custom preservation patterns | none |
-| `-e, --extensions <ext>` | Target file extensions | js,ts,jsx,tsx,vue,svelte,astro |
-| `-x, --exclude <patterns>` | Glob exclusion patterns | none |
-| `--no-preserve-debug` | Remove console.debug statements | false |
-| `--no-preserve-error` | Remove console.error statements | false |
-| `--no-preserve-warn` | Remove console.warn statements | false |
-
-**Removed by default**: `console.log()`, `console.info()`  
-**Preserved by default**: `console.error()`, `console.warn()`, `console.debug()`, `console.assert()`, `console.trace()`, `console.time()`
-
-### Imports Tool
-
-**AST-based import optimization and organization**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--sort` / `--no-sort` | Sort imports alphabetically within groups | true |
-| `--group` / `--no-group` | Group imports by type (external → internal → relative) | true |
-| `--remove-unused` / `--no-remove-unused` | Remove unused imports via AST analysis | true |
-| `--merge-duplicates` / `--no-merge-duplicates` | Merge duplicate imports from same source | true |
-| `--style <type>` | Import path style (absolute/relative/mixed) | mixed |
-| `--alias <mapping>` | Path alias configuration (e.g., "@/*:./src/*") | auto-detect |
-| `--framework <name>` | Framework optimizations (nextjs/vite/svelte/vue/react/angular/nuxt) | auto-detect |
-| `--multiline-threshold <n>` | Threshold for multiline imports | 3 |
-| `-e, --extensions <ext>` | File extensions to process | js,ts,jsx,tsx,vue,svelte |
-| `-x, --exclude <patterns>` | Glob exclusion patterns | none |
-| `--no-preserve-comments` | Remove comments from import statements | false |
-
-### SVG Tool
-
-**SVGO-powered SVG optimization with presets and advanced options**
-
-**Core Options**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--preset <preset>` | Optimization preset (minimal/balanced/aggressive) | balanced |
-| `--config <path>` | Path to custom SVGO configuration file | none |
-| `--plugins <plugins>` | Comma-separated list of SVGO plugins to enable | preset-default |
-| `--precision <number>` | Floating point precision for coordinates | 2 |
-| `--multipass` | Run optimization multiple times for better results | false |
-
-**File Processing**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--glob <pattern>` | Glob pattern for files (e.g., "**/*.svg") | none |
-| `-e, --extensions <ext>` | File extensions to process | svg |
-| `-x, --exclude <patterns>` | Comma-separated exclusion patterns | none |
-| `--parallel` | Process files in parallel | true |
-| `--max-concurrency <number>` | Maximum number of concurrent operations | 4 |
-
-**Output Modes**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--in-place` | Overwrite original files (with confirmation) | true |
-| `--copy` | Create optimized copies with .optimized.svg suffix | false |
-| `--backup` | Create .original.svg backup before optimizing | false |
-| `--stdout` | Output optimized SVG to console (single files only) | false |
-| `--output-dir <dir>` | Save optimized files to different directory | none |
-
-**Advanced Features**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--keep-ids` | Preserve ID attributes | false |
-| `--keep-titles` | Preserve title and desc elements for accessibility | false |
-| `--watch` | Watch mode for continuous optimization during development | false |
-| `--size-info` / `--no-size-info` | Show detailed size analysis and compression ratios | true |
-| `--report <format>` | Export report (json, csv) | none |
-| `--validate-input` | Validate SVG structure before optimization | true |
-| `--validate-output` | Validate SVG structure after optimization | true |
-
-### Deps Tool
-
-**Comprehensive dependency analysis for security, size, and maintenance**
-
-**Analysis Types**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--security-only` | Only perform security vulnerability analysis | false |
-| `--size-only` | Only perform bundle size analysis | false |
-| `--outdated-only` | Only check for outdated dependencies | false |
-| `--unused-only` | Only check for unused dependencies | false |
-| `--duplicates-only` | Only check for duplicate dependencies | false |
-
-**Scope & Dependencies**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--include-gzip` / `--no-include-gzip` | Include gzipped size information | true |
-| `--include-dev` / `--no-include-dev` | Include development dependencies in analysis | true |
-| `--include-peer` | Include peer dependencies in analysis | false |
-| `--include-optional` | Include optional dependencies in analysis | false |
-| `--workspaces` | Analyze workspaces if available | false |
-
-**Output & Performance**
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--pm <manager>` | Package manager to use (npm/yarn/pnpm/auto) | auto |
-| `--timeout <ms>` | Request timeout in milliseconds | 120000 |
-| `--output <format>` | Output format (table/json/tree/summary) | table |
-| `--no-security` | Skip security vulnerability checks | false |
-| `--no-bundle-size` | Skip bundle size analysis | false |
-
-## Usage Examples
-
-### Production Optimization
 ```bash
-# Prepare assets for deployment
-crapifyme base64 logo.png --css-only
-crapifyme svg --preset=aggressive assets/
-crapifyme chars --fix --strict src/
-crapifyme comments --no-preserve-development src/
-crapifyme logs src/
-crapifyme imports src/
-crapifyme deps --security-only --output=json
+npx crapifyme review --with claude,codex
 ```
 
-### Development Workflow
+crapify hides bugs in real changes from your repo and asks each reviewer for a review. The reviewer gets a fresh repository with two ordinary commits and is not told that it is a test. It also reviews the same change without the bugs, so you see how much it complains when nothing is planted.
+
+A bug counts as caught only when the review describes it, backed by a word for word quote that crapify checks. If the reviewer says the same about the clean version, it does not count.
+
 ```bash
-# Quick SVG optimization from clipboard
-crapifyme svg '<svg>...</svg>'
-
-# Watch mode for continuous optimization
-crapifyme svg --watch src/icons/
-
-# Interactive character fixing
-crapifyme chars --fix --interactive src/
-
-# Import organization with framework settings
-crapifyme imports --framework=nextjs --alias="@/*:./src/*" src/
+npx crapifyme review --missed               # only bugs your tests missed
+npx crapifyme review --devious              # an agent writes subtle bugs
+npx crapifyme review --with claude:opus,claude:haiku
+npx crapifyme review --reviewer-cmd "my-reviewer --base main"
 ```
 
-### Security & Maintenance
+With `--devious`, each bug has to get past your existing tests, and a new test has to pass on your code and fail on the bug. So the difficulty grows with the models, and every bug is proven to be real. Those tests are written by the agent and run on your machine, in the copy.
+
+Reviews use your own plan or API key. crapify tells you how many it will run and asks first. Our runs with Claude cost $0.50 to $0.70 per review at API prices.
+
+In [a first test](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) Claude Code caught all 17 planted bugs in two libraries. Five of them were devious, written for [ufo](https://github.com/unjs/ufo): with each one in place, all 489 of ufo's own tests still passed. Claude also made 63 remarks on the same changes with nothing planted. So with a strong reviewer, watch the noise, and look at your tests first.
+
+## For coding agents
+
 ```bash
-# Security audit
-crapifyme deps --security-only
-
-# Bundle size analysis
-crapifyme deps --size-only --include-gzip
-
-# Find unused dependencies
-crapifyme deps --unused-only
-
-# Legacy cleanup
-crapifyme chars --fix legacy/
-crapifyme comments --keep "@author,@copyright" legacy/
+npx skills add kafk3d/crapify
 ```
 
-### CI/CD Integration
-```bash
-# Pipeline-friendly commands
-crapifyme chars --severity=high --json --quiet src/
-crapifyme deps --security-only --output=json --quiet
-crapifyme svg --report=json --quiet build/assets/
-```
+The skill teaches your agent to plant bugs after it writes tests, add what is missing, and try the same bugs again. Every command takes `--json`.
 
----
+## What it breaks
+
+More than 20 kinds of mistakes per language, all of the sort that reads fine in a diff: a missing `await`, a removed access check, `??` turned into `||`, a swallowed error, a cache key without one of its parts, seconds taken for milliseconds, a lost lock, a mutable default argument.
+
+## What it cannot tell you
+
+- Some planted bugs change nothing that matters. Put their id, or a path, in `.crapifyignore`.
+- Planted bugs are not the bugs you will write next week. A full score means that these were caught, not that the code is safe.
+- A handful of reviews is a small sample. Run more before you draw conclusions about a reviewer.
+- A flaky test can look like a catch.
+
+## How your files stay safe
+
+crapify copies what git knows, plus new files that are not ignored, into a temporary folder and works there. Files such as `.env` or private keys that git does not track stay out. The copy links to your installed dependencies. Tests run as they normally do, so if yours write to a shared database, they will do that here too. The last report is kept in `~/.cache/crapify`.
+
+`npx crapifyme --help` lists every option.
+
+## Coming from version 1?
+
+Version 1 was a set of cleanup commands (`comments`, `logs`, `imports` and others). They could break code and are gone. Running one in version 2 tells you what to use instead.
 
 ## License
 

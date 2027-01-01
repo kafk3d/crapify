@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="671" viewBox="0 0 940 671" role="img" aria-label="npx crapifyme">
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;opacity:0;animation:in .15s forwards}
+@keyframes in{to{opacity:1}}
+@media (prefers-reduced-motion:reduce){text{animation:none;opacity:1}}
+</style>
+<rect width="940" height="671" rx="10" fill="#1e293b"/>
+<circle cx="28" cy="24" r="5" fill="#ef4444"/><circle cx="46" cy="24" r="5" fill="#fbbf24"/><circle cx="64" cy="24" r="5" fill="#22c55e"/>
+<text x="28" y="68" xml:space="preserve" style="animation-delay:0.00s"><tspan fill="#4ade80">$</tspan><tspan fill="#ffffff"> npx crapifyme</tspan></text>
+<text x="28" y="110" xml:space="preserve" style="animation-delay:0.99s"><tspan fill="#94a3b8">8 bugs planted in code from the last 199 commits</tspan></text>
+<text x="28" y="152" xml:space="preserve" style="animation-delay:1.17s"><tspan fill="#e2e8f0">💩 </tspan><tspan fill="#e2e8f0" font-weight="700">None check became a truthiness check</tspan><tspan fill="#e2e8f0">  </tspan><tspan fill="#94a3b8">14d22e</tspan></text>
+<text x="28" y="173" xml:space="preserve" style="animation-delay:1.26s"><tspan fill="#e2e8f0">   </tspan><tspan fill="#67e8f9">src/itsdangerous/serializer.py:210 (__init__)</tspan></text>
+<text x="28" y="194" xml:space="preserve" style="animation-delay:1.35s"><tspan fill="#e2e8f0">   `salt` being 0, False or empty now counts as missing</tspan></text>
+<text x="28" y="215" xml:space="preserve" style="animation-delay:1.44s"><tspan fill="#e2e8f0">   </tspan><tspan fill="#94a3b8">tests run this line, but none of them checks the result</tspan></text>
+<text x="28" y="257" xml:space="preserve" style="animation-delay:1.62s"><tspan fill="#e2e8f0">💩 </tspan><tspan fill="#e2e8f0" font-weight="700">None check became a truthiness check</tspan><tspan fill="#e2e8f0">  </tspan><tspan fill="#94a3b8">cb51b9</tspan></text>
+<text x="28" y="278" xml:space="preserve" style="animation-delay:1.71s"><tspan fill="#e2e8f0">   </tspan><tspan fill="#67e8f9">src/itsdangerous/signer.py:153 (__init__)</tspan></text>
+<text x="28" y="299" xml:space="preserve" style="animation-delay:1.80s"><tspan fill="#e2e8f0">   `salt` being 0, False or empty now counts as missing</tspan></text>
+<text x="28" y="320" xml:space="preserve" style="animation-delay:1.89s"><tspan fill="#e2e8f0">   </tspan><tspan fill="#94a3b8">tests run this line, but none of them checks the result</tspan></text>
+<text x="28" y="362" xml:space="preserve" style="animation-delay:2.07s"><tspan fill="#e2e8f0">💩 </tspan><tspan fill="#e2e8f0" font-weight="700">None check became a truthiness check</tspan><tspan fill="#e2e8f0">  </tspan><tspan fill="#94a3b8">eca93a</tspan></text>
+<text x="28" y="383" xml:space="preserve" style="animation-delay:2.16s"><tspan fill="#e2e8f0">   </tspan><tspan fill="#67e8f9">src/itsdangerous/timed.py:120 (unsign)</tspan></text>
+<text x="28" y="404" xml:space="preserve" style="animation-delay:2.25s"><tspan fill="#e2e8f0">   `ts_int` being 0, False or empty now counts as missing</tspan></text>
+<text x="28" y="425" xml:space="preserve" style="animation-delay:2.34s"><tspan fill="#e2e8f0">   </tspan><tspan fill="#94a3b8">tests run this line, but none of them checks the result</tspan></text>
+<text x="28" y="467" xml:space="preserve" style="animation-delay:2.52s"><tspan fill="#4ade80">✓</tspan><tspan fill="#e2e8f0">  Exception swallowed  </tspan><tspan fill="#94a3b8">src/itsdangerous/timed.py:126 (unsign)</tspan></text>
+<text x="28" y="488" xml:space="preserve" style="animation-delay:2.61s"><tspan fill="#4ade80">✓</tspan><tspan fill="#e2e8f0">  Arguments of `_loads_unsafe_impl` swapped  </tspan><tspan fill="#94a3b8">src/itsdangerous/timed.py:228 (loads_unsafe)</tspan></text>
+<text x="28" y="509" xml:space="preserve" style="animation-delay:2.70s"><tspan fill="#4ade80">✓</tspan><tspan fill="#e2e8f0">  Validation removed  </tspan><tspan fill="#94a3b8">src/itsdangerous/signer.py:248 (unsign)</tspan></text>
+<text x="28" y="530" xml:space="preserve" style="animation-delay:2.79s"><tspan fill="#4ade80">✓</tspan><tspan fill="#e2e8f0">  Exception swallowed  </tspan><tspan fill="#94a3b8">src/itsdangerous/encoding.py:38 (base64_decode)</tspan></text>
+<text x="28" y="551" xml:space="preserve" style="animation-delay:2.88s"><tspan fill="#4ade80">✓</tspan><tspan fill="#e2e8f0">  Validation removed  </tspan><tspan fill="#94a3b8">src/itsdangerous/timed.py:134 (unsign)</tspan></text>
+<text x="28" y="593" xml:space="preserve" style="animation-delay:3.06s"><tspan fill="#e2e8f0" font-weight="700">Your tests missed 3 of 8 bugs</tspan></text>
+<text x="28" y="614" xml:space="preserve" style="animation-delay:3.15s"><tspan fill="#94a3b8">See a bug: npx crapifyme show 14d22e</tspan></text>
+<text x="28" y="635" xml:space="preserve" style="animation-delay:3.24s"></text>
+</svg>

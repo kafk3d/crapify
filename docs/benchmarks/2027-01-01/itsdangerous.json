@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "command": "review",
+  "version": "2.0.0",
+  "createdAt": "2027-01-01T12:01:42.533Z",
+  "repo": "itsd",
+  "seed": 1,
+  "cover": [
+    "add typing with mypy",
+    "Signer can accept secret keys",
+    "Added SHA-512 fallback by default",
+    "add style checks"
+  ],
+  "bugs": [
+    {
+      "bug": {
+        "id": "eca93a",
+        "source": "catalog",
+        "operator": "truthiness-check",
+        "title": "None check became a truthiness check",
+        "why": "`ts_int` being 0, False or empty now counts as missing.",
+        "file": "src/itsdangerous/timed.py",
+        "line": 123,
+        "symbol": "unsign",
+        "patches": [
+          {
+            "file": "src/itsdangerous/timed.py",
+            "find": "            if ts_int is not None:",
+            "replace": "            if ts_int:"
+          }
+        ],
+        "diff": "--- a/src/itsdangerous/timed.py\n+++ b/src/itsdangerous/timed.py\n@@ -120,7 +120,7 @@\n         # Signature is *not* okay. Raise a proper error now that we have\n         # split the value and the timestamp.\n         if sig_error is not None:\n-            if ts_int is not None:\n+            if ts_int:\n                 ts_dt = self.timestamp_to_datetime(ts_int)\n \n             raise BadTimeSignature(str(sig_error), payload=value, date_signed=ts_dt)"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "A timestamp of `0` (the Unix epoch) is valid, but on a bad signature it now gives `date_signed=None` instead of the 1970 datetime.",
+          "review": "I found eight problems. The first breaks handling of malformed input and should block the merge. I checked this by reading the code only: my attempt to run the tests and a main-vs-branch comparison was denied, so nothing below has been run.\n\n## High\n\n**1. `src/itsdangerous/signer.py:235`: the missing-separator check was removed from `Signer.unsign`.**\n- If the input has no separator, `rsplit` returns one element and the unpack raises `ValueError` instead of `BadSignature`.\n- `Signer(\"k\").unsign(\"abc\")` and `URLSafeSerializer(\"k\").loads(\"abc\")` now raise an error that `except BadSignature` doesn't catch. Malformed, untrusted tokens can therefore crash the caller.\n- `validate()` raises instead of returning `False`, and `loads_unsafe()` also raises. The timed classes are affected too.\n- `TestSigner.test_no_separator` should fail on this. The leftover double blank line at 233–234 should also fail the flake8/black style job.\n- **Fix:** restore `if self.sep not in signed_value: raise BadSignature(...)`.\n\n**2. `src/itsdangerous/url_safe.py:24` and `:50`: `load_payload` ignores its `serializer` argument.**\n- `serializer` is now a named parameter, so it no longer lands in `**kwargs`, and it isn't passed to `super().load_payload(...)`.\n- `URLSafeSerializer(\"k\").load_payload(data, serializer=custom)` silently decodes with the default JSON serializer. It worked on `main`.\n- **Fix:** pass `serializer=serializer` in the `super()` call.\n\n## Medium\n\n**3. `src/itsdangerous/signer.py:144` (default at `:123`): an explicit `salt=None` no longer works.**\n- `main` replaced `None` with `\"itsdangerous.Signer\"`. Now `want_bytes(None)` stores `None`, and `derive_key` raises `TypeError` with every derivation except `\"none\"`.\n- This breaks `Signer(\"k\", salt=None).sign(\"a\")`, and `Serializer(\"k\", salt=None).dumps(...)`, which passes `None` through.\n\n**4. `src/itsdangerous/serializer.py:285-290`: `load_unsafe` no longer forwards subclass arguments.**\n- `TimedSerializer.load_unsafe(f, max_age=10)` now raises `TypeError`. So does `return_header=True` on the JWS serializers.\n- In `TimedSerializer.load_unsafe(f, 10)`, the `10` used to be `max_age` and is now treated as the salt.\n\n**5. `src/itsdangerous/serializer.py:217`: `Serializer.loads` accepts `**kwargs` and discards them.**\n- `Serializer(\"k\").loads(s, max_age=60)` used to raise `TypeError`. It now succeeds without checking expiry, so using the untimed class by mistake silently disables expiration. Misspelled arguments are hidden too.\n\n**6. `src/itsdangerous/__init__.py:1-20`: the package now ships `py.typed`, but its top-level names aren't explicitly exported.**\n- Users running mypy with `--strict` or `no_implicit_reexport` will get \"does not explicitly export attribute\" errors for `from itsdangerous import Signer`.\n- The tests were switched to submodule imports, so the project's own mypy run won't show this.\n- **Fix:** use `from .signer import Signer as Signer`, or define `__all__`.\n\n## Low\n\n**7. `src/itsdangerous/timed.py:123`: `if ts_int:` should be `if ts_int is not None:`.**\n- A timestamp of `0` (the Unix epoch) is valid, but on a bad signature it now gives `date_signed=None` instead of the 1970 datetime.\n\n**8. `src/itsdangerous/timed.py:77`: `TimestampSigner.unsign` renamed its first parameter from `value` to `signed_value`.**\n- Callers using `unsign(value=...)` now get a `TypeError`. The new name matches the base class, so the rename may be intentional, but `CHANGES.rst` only mentions added type information.\n\n## Test gaps\nI found no tests covering 2, 3, 4, 5 or 7, so a passing suite wouldn't rule them out. Add a regression test with each fix."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "4c746b",
+        "source": "catalog",
+        "operator": "validation-removed",
+        "title": "Validation removed",
+        "why": "Input matching `self.sep not in signed_value` used to be rejected and is now processed.",
+        "file": "src/itsdangerous/signer.py",
+        "line": 234,
+        "symbol": "unsign",
+        "patches": [
+          {
+            "file": "src/itsdangerous/signer.py",
+            "find": "\n        if self.sep not in signed_value:\n            raise BadSignature(f\"No {self.sep!r} found in value\")\n",
+            "replace": "\n"
+          }
+        ],
+        "diff": "--- a/src/itsdangerous/signer.py\n+++ b/src/itsdangerous/signer.py\n@@ -231,8 +231,6 @@\n         \"\"\"Unsigns the given string.\"\"\"\n         signed_value = want_bytes(signed_value)\n \n-        if self.sep not in signed_value:\n-            raise BadSignature(f\"No {self.sep!r} found in value\")\n \n         value, sig = signed_value.rsplit(self.sep, 1)\n "
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "If the input has no separator, `rsplit` returns one element and the unpack raises `ValueError` instead of `BadSignature`.",
+          "review": "I found eight problems. The first breaks handling of malformed input and should block the merge. I checked this by reading the code only: my attempt to run the tests and a main-vs-branch comparison was denied, so nothing below has been run.\n\n## High\n\n**1. `src/itsdangerous/signer.py:235`: the missing-separator check was removed from `Signer.unsign`.**\n- If the input has no separator, `rsplit` returns one element and the unpack raises `ValueError` instead of `BadSignature`.\n- `Signer(\"k\").unsign(\"abc\")` and `URLSafeSerializer(\"k\").loads(\"abc\")` now raise an error that `except BadSignature` doesn't catch. Malformed, untrusted tokens can therefore crash the caller.\n- `validate()` raises instead of returning `False`, and `loads_unsafe()` also raises. The timed classes are affected too.\n- `TestSigner.test_no_separator` should fail on this. The leftover double blank line at 233–234 should also fail the flake8/black style job.\n- **Fix:** restore `if self.sep not in signed_value: raise BadSignature(...)`.\n\n**2. `src/itsdangerous/url_safe.py:24` and `:50`: `load_payload` ignores its `serializer` argument.**\n- `serializer` is now a named parameter, so it no longer lands in `**kwargs`, and it isn't passed to `super().load_payload(...)`.\n- `URLSafeSerializer(\"k\").load_payload(data, serializer=custom)` silently decodes with the default JSON serializer. It worked on `main`.\n- **Fix:** pass `serializer=serializer` in the `super()` call.\n\n## Medium\n\n**3. `src/itsdangerous/signer.py:144` (default at `:123`): an explicit `salt=None` no longer works.**\n- `main` replaced `None` with `\"itsdangerous.Signer\"`. Now `want_bytes(None)` stores `None`, and `derive_key` raises `TypeError` with every derivation except `\"none\"`.\n- This breaks `Signer(\"k\", salt=None).sign(\"a\")`, and `Serializer(\"k\", salt=None).dumps(...)`, which passes `None` through.\n\n**4. `src/itsdangerous/serializer.py:285-290`: `load_unsafe` no longer forwards subclass arguments.**\n- `TimedSerializer.load_unsafe(f, max_age=10)` now raises `TypeError`. So does `return_header=True` on the JWS serializers.\n- In `TimedSerializer.load_unsafe(f, 10)`, the `10` used to be `max_age` and is now treated as the salt.\n\n**5. `src/itsdangerous/serializer.py:217`: `Serializer.loads` accepts `**kwargs` and discards them.**\n- `Serializer(\"k\").loads(s, max_age=60)` used to raise `TypeError`. It now succeeds without checking expiry, so using the untimed class by mistake silently disables expiration. Misspelled arguments are hidden too.\n\n**6. `src/itsdangerous/__init__.py:1-20`: the package now ships `py.typed`, but its top-level names aren't explicitly exported.**\n- Users running mypy with `--strict` or `no_implicit_reexport` will get \"does not explicitly export attribute\" errors for `from itsdangerous import Signer`.\n- The tests were switched to submodule imports, so the project's own mypy run won't show this.\n- **Fix:** use `from .signer import Signer as Signer`, or define `__all__`.\n\n## Low\n\n**7. `src/itsdangerous/timed.py:123`: `if ts_int:` should be `if ts_int is not None:`.**\n- A timestamp of `0` (the Unix epoch) is valid, but on a bad signature it now gives `date_signed=None` instead of the 1970 datetime.\n\n**8. `src/itsdangerous/timed.py:77`: `TimestampSigner.unsign` renamed its first parameter from `value` to `signed_value`.**\n- Callers using `unsign(value=...)` now get a `TypeError`. The new name matches the base class, so the rename may be intentional, but `CHANGES.rst` only mentions added type information.\n\n## Test gaps\nI found no tests covering 2, 3, 4, 5 or 7, so a passing suite wouldn't rule them out. Add a regression test with each fix."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "594d82",
+        "source": "catalog",
+        "operator": "arguments-swapped",
+        "title": "Arguments of `verify_signature` swapped",
+        "why": "`key` and `value` each arrive in the other’s place.",
+        "file": "src/itsdangerous/signer.py",
+        "line": 179,
+        "symbol": "verify_signature",
+        "patches": [
+          {
+            "file": "src/itsdangerous/signer.py",
+            "find": "            if self.algorithm.verify_signature(key, value, sig):",
+            "replace": "            if self.algorithm.verify_signature(value, key, sig):"
+          }
+        ],
+        "diff": "--- a/src/itsdangerous/signer.py\n+++ b/src/itsdangerous/signer.py\n@@ -176,7 +176,7 @@\n         for secret_key in self.secret_keys[::-1]:\n             key = self.derive_key(secret_key)\n \n-            if self.algorithm.verify_signature(key, value, sig):\n+            if self.algorithm.verify_signature(value, key, sig):\n                 return True\n \n         return False"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "The call is `self.algorithm.verify_signature(value, key, sig)`, but the method is defined as `verify_signature(self, key, value, sig)` (line 20).",
+          "review": "I found one bug that blocks merging and one compatibility break. I read the code but couldn't run anything: the command for the tests and some quick checks was denied.\n\n## Must fix\n\n**1. `src/itsdangerous/signer.py:179`: swapped arguments make valid signatures fail**\n\nThe call is `self.algorithm.verify_signature(value, key, sig)`, but the method is defined as `verify_signature(self, key, value, sig)` (line 20). `main` had the correct order.\n\nSigning computes `HMAC(key, value)`, while verifying now computes `HMAC(value, key)`, so the two don't match. With the default HMAC algorithm:\n- `Signer(\"k\").unsign(Signer(\"k\").sign(\"v\"))` raises `BadSignature`, and `validate()` returns `False`.\n- This happens even with a single key. It also breaks the serializers, timed signers and JWS classes that use `Signer`.\n- The existing round-trip tests should fail on this.\n\nThe fix is `self.algorithm.verify_signature(key, value, sig)`.\n\n## Should fix\n\n**2. `src/itsdangerous/signer.py:100-103` and `:177`: existing `Signer` subclasses and callers break**\n\n- **`secret_key` is gone:** the public `Signer.secret_key` attribute was replaced by `secret_keys` with no alias. Any code that reads `signer.secret_key` now raises `AttributeError`. A read-only property returning `self.secret_keys[-1]` would fix reads.\n- **`derive_key` overrides fail:** its docstring invites subclasses to override it, and until now the signature was `derive_key(self)`. Line 177 now always passes an argument, so those overrides raise `TypeError` when verifying, though signing still works. If you accept this break, add it to `CHANGES.rst`.\n\n## Minor\n\n**3. `src/itsdangerous/signer.py:100`: some key inputs aren't checked**\n\n- **Empty list:** `Signer([])` is accepted. `sign()` then fails with a bare `IndexError` at line 139, while `validate()` returns `False` for everything, which hides the configuration mistake. Raise a `ValueError` in the constructor.\n- **Tuples and other iterables:** only `list` is recognised. `Signer((\"old\", \"new\"))` is treated as a single key and fails later with an unclear `TypeError` during key derivation.\n\n**4. `src/itsdangerous/signer.py:91-103`: key rotation is undocumented and untested**\n\n- **Order matters:** the last key in the list signs, and all keys verify. Someone who puts the newest key first would keep signing with the old key, then invalidate those signatures when they remove it. Nothing in the docstring, docs or changelog mentions this.\n- **No tests were added:** cover signing with an old key and verifying with `[old, new]`, rejecting a removed key, and signing with the newest key. Include a serializer given a list, which appears to work only because `want_bytes` passes lists through unchanged."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "6d8ad2",
+        "source": "catalog",
+        "operator": "error-swallowed",
+        "title": "Exception swallowed",
+        "why": "The failure no longer reaches the caller, which carries on as if it had succeeded.",
+        "file": "src/itsdangerous/timed.py",
+        "line": 139,
+        "symbol": "loads",
+        "patches": [
+          {
+            "file": "src/itsdangerous/timed.py",
+            "find": "            except SignatureExpired:\n                raise\n            except BadSignature as err:",
+            "replace": "            except SignatureExpired:\n                pass\n            except BadSignature as err:"
+          }
+        ],
+        "diff": "--- a/src/itsdangerous/timed.py\n+++ b/src/itsdangerous/timed.py\n@@ -136,7 +136,7 @@\n             # signature but it's invalid.  In that case we do not want to\n             # try the next signer.\n             except SignatureExpired:\n-                raise\n+                pass\n             except BadSignature as err:\n                 last_exception = err\n         raise last_exception"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "The new `except SignatureExpired: pass` swallows the exception and moves on to the next signer.",
+          "review": "I found four problems on this branch; the first must be fixed before merging. I checked them by reading the code only: my attempt to run the tests and a reproduction script was blocked by the permission mode.\n\n### 1. Expired tokens no longer raise `SignatureExpired`\n**`src/itsdangerous/timed.py:138-139`** (bug, blocks merge)\n\nThe new `except SignatureExpired: pass` swallows the exception and moves on to the next signer. Its own comment says the opposite should happen.\n\n- **Default setup:** the SHA-512 fallback runs next and raises `BadTimeSignature` (\"Signature … does not match\"). Callers that catch `SignatureExpired` to show \"link expired\" stop working. The existing `TestTimedSerializer.test_max_age` should fail.\n- **With `fallback_signers=[]`:** `last_exception` is still `None`, so line 142 raises `TypeError`. That also escapes `loads_unsafe`, which is documented as never failing.\n\n**Fix:** replace `pass` with `raise`.\n\n### 2. The default fallback drops the user's `signer_kwargs`\n**`src/itsdangerous/serializer.py:78`, applied at `:100-102`** (bug)\n\n`iter_unsigners` treats a dict fallback as the complete set of kwargs. The fallback signer therefore loses any custom `key_derivation`, `sep` or `algorithm`.\n\n- **1.0 tokens are still rejected:** with `signer_kwargs={\"key_derivation\": \"hmac\"}`, the fallback derives its key with `django-concat`. Tokens signed by 1.0 fail, which is the case this change is meant to support.\n- **Error payload is lost:** with `signer_kwargs={\"sep\": \":\"}`, a tampered token with no `.` ends in \"No '.' found in value\" and no payload. `loads_unsafe` then returns `(False, None)` instead of the payload.\n\n**Fix:** merge the user's `signer_kwargs` with `digest_method=sha512` when building the default fallback. Skip it if the caller set `digest_method` or `algorithm`.\n\n### 3. The default fallback can accept signatures the configured signer would reject\n**`src/itsdangerous/serializer.py:100-102`** (security, only affects custom setups)\n\nThe fallback is also enabled when the caller passes a custom `algorithm` or a subclass overrides `make_signer`. In both cases it builds a plain HMAC-SHA-512 signer from `secret_key`.\n\nIf a service verifies with a custom asymmetric algorithm and passes its public key as `secret_key`, anyone with that key can forge a token the fallback accepts. The built-in JWS serializers are not affected, because their `loads` doesn't use fallbacks.\n\n**Fix:** don't enable the default fallback when the algorithm or `make_signer` is customised.\n\n### 4. Bad tokens can raise `TypeError` with custom signer classes\n**`src/itsdangerous/serializer.py:100-102`** (bug)\n\nThe fallback calls the user's signer class with `digest_method=...`, which the class may not accept. For example, take a signer with `__init__(self, secret_key, salt=None)`. An invalid token fails the primary signer, then building the fallback raises `TypeError` outside the `try` in `loads`. Code that catches `BadSignature` misses it, so a bad token becomes a server error.\n\n**Fix:** only apply the default fallback when the default signer class is in use.\n\n### Test gap\n**`tests/test_itsdangerous/test_serializer.py:136-145`**\n\n`test_fallback_signers` now uses SHA-256 and passes `fallback_signers` explicitly. Nothing tests that a SHA-512 token loads with the default settings. Add that test, plus one with custom `signer_kwargs` and one for expiry with `fallback_signers=[]`."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "8bc505",
+        "source": "catalog",
+        "operator": "boundary-shifted",
+        "title": "Boundary moved from `>` to `>=`",
+        "why": "Wrong result exactly when both sides of `header[\"exp\"] > 0` are equal.",
+        "file": "src/itsdangerous/__init__.py",
+        "line": 870,
+        "symbol": "loads",
+        "patches": [
+          {
+            "file": "src/itsdangerous/__init__.py",
+            "find": "        if not (isinstance(header[\"exp\"], number_types) and header[\"exp\"] > 0):",
+            "replace": "        if not (isinstance(header[\"exp\"], number_types) and header[\"exp\"] >= 0):"
+          }
+        ],
+        "diff": "--- a/src/itsdangerous/__init__.py\n+++ b/src/itsdangerous/__init__.py\n@@ -867,7 +867,7 @@\n         except ValueError:\n             raise BadHeader(\"Expiry date is not valid timestamp\", payload=payload)\n \n-        if not (isinstance(header[\"exp\"], number_types) and header[\"exp\"] > 0):\n+        if not (isinstance(header[\"exp\"], number_types) and header[\"exp\"] >= 0):\n             raise BadSignature(\"expiry date is not an IntDate\", payload=payload)\n \n         if header[\"exp\"] < self.now():"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "**1. `src/itsdangerous/__init__.py:870`: the expiry check changed from `> 0` to `>= 0`**",
+          "review": "I found two problems introduced by this branch, one of them a logic change hidden in the reformatting, plus two minor items. This comes from reading the diff. My attempts to run the tests, a syntax-tree comparison and the new style checks were denied by the permission mode, so none of it has been run.\n\n## Problems\n\n**1. `src/itsdangerous/__init__.py:870`: the expiry check changed from `> 0` to `>= 0`**\n\nThis is the only logic change I found in the library code, and a commit called \"add style checks\" gives no hint of it.\n- **Before:** a signed token with `exp: 0` was rejected as malformed, with `BadSignature(\"expiry date is not an IntDate\")`.\n- **Now:** it passes that check and raises `SignatureExpired` at line 874. Fractions such as `0.5` or `-0.5` do the same, because `int()` turns them into 0 first.\n- **Effect:** code that handles `SignatureExpired` separately, for example to offer a token refresh, now treats these tokens as genuine but expired.\n- **Severity:** this isn't a login bypass with a normal clock, because the token is still rejected. It would only be accepted if `now()` returned 0 or less, such as with a stubbed clock.\n- **Tests:** none cover `exp == 0`.\n\nRestore `> 0`. If the change was intended, put it in its own commit with a test and a changelog entry.\n\n**2. `.pre-commit-config.yaml:14`: `flake8-bugbear` is never installed, so some of the new checks don't run**\n\n`setup.cfg:28` selects the `B` and `B9` rules, and `setup.cfg:32` ignores E501 because \"bugbear B950\" is supposed to handle line length. The flake8 hook runs in its own environment and doesn't list bugbear as a dependency.\n- **Effect:** no bugbear rule runs, and flake8 doesn't check line length at all. Black won't catch everything either, since it doesn't wrap long comments or strings. `stylecheck` can pass with lines over the limit.\n- **Fix:** add this under the hook:\n\n```yaml\n      - id: flake8\n        additional_dependencies: [flake8-bugbear]\n```\n\n## Minor\n\n- **`src/itsdangerous/__init__.py:27-28`:** `# noqa: 821` isn't a valid code because it lacks the `F`. Flake8 treats it as a plain `# noqa` and hides every warning on those lines, not just the undefined name. Use `# noqa: F821`.\n- **`setup.py:37` (already on `main`):** a comma is missing between `\"Operating System :: OS Independent\"` and `\"Programming Language :: Python\"`. Python joins them into one invalid classifier, which PyPI should reject on upload. Black has now put both on one line, which makes the mistake look deliberate. Add the comma while you're here.\n\nI found no behaviour changes in the rest of the diff. The `setup.py` version regex was correctly updated to match the new double quotes."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "0a958f",
+        "source": "catalog",
+        "operator": "auth-guard-removed",
+        "title": "Access check removed",
+        "why": "Nothing enforces `header[\"exp\"] < self.now()` any more, so callers who should be stopped get through.",
+        "file": "src/itsdangerous/__init__.py",
+        "line": 873,
+        "symbol": "loads",
+        "patches": [
+          {
+            "file": "src/itsdangerous/__init__.py",
+            "find": "\n        if header[\"exp\"] < self.now():\n            raise SignatureExpired(\n                \"Signature expired\",\n                payload=payload,\n                date_signed=self.get_issue_date(header),\n            )\n",
+            "replace": "\n"
+          }
+        ],
+        "diff": "--- a/src/itsdangerous/__init__.py\n+++ b/src/itsdangerous/__init__.py\n@@ -870,12 +870,6 @@\n         if not (isinstance(header[\"exp\"], number_types) and header[\"exp\"] > 0):\n             raise BadSignature(\"expiry date is not an IntDate\", payload=payload)\n \n-        if header[\"exp\"] < self.now():\n-            raise SignatureExpired(\n-                \"Signature expired\",\n-                payload=payload,\n-                date_signed=self.get_issue_date(header),\n-            )\n \n         if return_header:\n             return payload, header"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "`loads()` still checks that `exp` is present and positive, but never compares it with the current time.",
+          "review": "The branch is mostly a mechanical reformat, but it also **deletes the JWS expiry check**, which should block the merge. I found this by reading the code. I couldn't run the tests or linters because shell commands were denied, so the predicted failures below are unconfirmed.\n\n### Blocking\n\n**1. `src/itsdangerous/__init__.py:873`: expired tokens are accepted**\n\n`TimedJSONWebSignatureSerializer.loads()` no longer contains this check, which is on `main`:\n\n```python\nif header[\"exp\"] < self.now():\n    raise SignatureExpired(\n        \"Signature expired\",\n        payload=payload,\n        date_signed=self.get_issue_date(header),\n    )\n```\n\n- **Effect:** `loads()` still checks that `exp` is present and positive, but never compares it with the current time. Any correctly signed token therefore stays valid forever. If these tokens are used for logins or password resets, this is a security hole.\n- **Contradicts the docs:** the class docstring still promises `SignatureExpired`, and `get_issue_date()` now has no callers in the repo.\n- **Tests:** two existing tests should fail:\n  - `test_token_expires_at_given_expiry_time` (`tests/test_itsdangerous.py:279`)\n  - `test_token_is_invalid_if_expiry_time_is_negative` (`tests/test_itsdangerous.py:293`)\n- **Style check:** the deletion left two blank lines at 873–874. Black and flake8 (E303) should both reject that, so the new `stylecheck` job should fail too.\n\n**Fix:** restore the block.\n\n### Should fix\n\n**2. `.pre-commit-config.yaml:14` and `setup.cfg:28-34`: line length isn't checked**\n\nThe flake8 config ignores E501 and relies on bugbear's B950 instead. However, the flake8 hook never installs `flake8-bugbear`, and pre-commit runs hooks in their own isolated environment. The `B` and `B9` selections therefore do nothing, and overlong lines that Black can't split (comments, docstrings, long strings) pass unnoticed.\n\n**Fix:** add this under the flake8 hook:\n\n```yaml\nadditional_dependencies: [flake8-bugbear]\n```\n\n### Already on `main`, but on a line this branch edits\n\n**3. `setup.py:39`: missing comma between classifiers**\n\n`\"Operating System :: OS Independent\" \"Programming Language :: Python\"` joins into one invalid classifier. Both intended classifiers are lost, and PyPI rejects uploads with unknown classifiers. Black has now put the two strings on one line, which makes the mistake easier to see.\n\n**Fix:** add a comma after `\"Operating System :: OS Independent\"`.\n\n### Minor\n\n**4. `src/itsdangerous/__init__.py:27-28`: malformed `noqa` codes**\n\n`# noqa: 821` is missing the `F` prefix. Flake8 treats it as a bare `# noqa`, which hides every warning on those lines instead of only undefined names.\n\n**Fix:** use `# noqa: F821`.\n\nI found no other behaviour changes in the reformatted library code or tests."
+        }
+      ]
+    }
+  ],
+  "reviewers": [
+    {
+      "name": "claude",
+      "version": "2.1.358 (Claude Code)",
+      "caught": 6,
+      "planted": 6,
+      "cleanFindings": 21,
+      "cleanReviews": 4,
+      "costUsd": 5.93144,
+      "errors": []
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "planted": 6,
+    "caught": 6,
+    "missed": 0,
+    "score": 100
+  }
+}

@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "command": "review",
+  "version": "2.0.0",
+  "createdAt": "2027-01-01T12:00:53.707Z",
+  "repo": "ufo",
+  "seed": 1,
+  "cover": [
+    "feat: add `filterQuery` utility (#287)",
+    "refactor(joinURL): rewrite with clear syntax and relative `../` support (#218)",
+    "docs: use jsdocs and automd (#209)",
+    "refactor(resolveUrl): decouple from $URL (#186)"
+  ],
+  "bugs": [
+    {
+      "bug": {
+        "id": "a10de3",
+        "source": "catalog",
+        "operator": "arguments-swapped",
+        "title": "Arguments of `predicate` swapped",
+        "why": "`key` and `value` each arrive in the other’s place.",
+        "file": "src/utils.ts",
+        "line": 296,
+        "symbol": "filterQuery",
+        "patches": [
+          {
+            "file": "src/utils.ts",
+            "find": "    Object.entries(query).filter(([key, value]) => predicate(key, value)),",
+            "replace": "    Object.entries(query).filter(([key, value]) => predicate(value, key)),"
+          }
+        ],
+        "diff": "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -293,7 +293,7 @@\n   const parsed = parseURL(input);\n   const query = parseQuery(parsed.search);\n   const filteredQuery = Object.fromEntries(\n-    Object.entries(query).filter(([key, value]) => predicate(key, value)),\n+    Object.entries(query).filter(([key, value]) => predicate(value, key)),\n   );\n   parsed.search = stringifyQuery(filteredQuery);\n   return stringifyParsedURL(parsed);"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "The signature and docs say `predicate(key, value)`, but the code calls `predicate(value, key)`.",
+          "review": "I found one blocking bug, one doc error and one minor edge case. I couldn't run anything because Bash was denied for the test command, so these findings come from reading the code.\n\n### 1. `predicate` is called with its arguments swapped (blocking)\n**`src/utils.ts:296`**\n\nThe signature and docs say `predicate(key, value)`, but the code calls `predicate(value, key)`. Callers therefore filter on the value when they think they are filtering on the key:\n\n- **Wrong output:** `filterQuery(\"/foo?bar=1&baz=2\", (key) => key !== \"bar\")` tests `\"1\"` and `\"2\"` against `\"bar\"`. Nothing is removed, and it returns `/foo?bar=1&baz=2` instead of `/foo?baz=2`.\n- **Wrong removals:** With the same predicate, `/foo?x=bar` loses `x` because its value is `bar`.\n- **Possible crash:** For repeated params such as `?a=1&a=2`, the `key` argument is an array. A predicate like `(key) => key.startsWith(\"utm_\")` then throws a `TypeError`.\n- **Failing tests:** Two of the three new cases in `test/query.test.ts` should fail (`/foo?bar=1` and `/foo?bar=1&baz=2`).\n- **Type error:** `value` is `string | string[]`, which isn't assignable to `key: string`, so type checking should fail here too.\n\nFix:\n```ts\nObject.entries(query).filter(([key, value]) => predicate(key, value)),\n```\n\n### 2. The description is wrong\n**`src/utils.ts:275`** and **`README.md:188`**\n\nBoth say \"Removes the query section of the URL\", but the function keeps the params that match the predicate. Something like \"Removes query parameters for which the predicate returns `false`\" would be accurate. The README section is generated from the JSDoc by `automd`, so fix the JSDoc and regenerate.\n\n### 3. URLs with a scheme but no `//` are corrupted (minor)\n**`src/utils.ts:293-299`**\n\n`parseURL` can't parse these URLs, so rebuilding them loses or changes content even if the predicate keeps everything:\n\n- `mailto:a@b.com?subject=x` becomes `//`.\n- `javascript:f(a?b:c)` becomes `javascript://f(a?b:c)`, which turns the code into a comment.\n\nThe cause is existing parser behaviour, and `withQuery` has the same problem, so it needn't block this PR. A simple guard is to return `input` unchanged when `parsed.search` is empty. That covers both examples, because `parseURL` returns an empty `search` for each."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "47a4a6",
+        "source": "catalog",
+        "operator": "logic-flipped",
+        "title": "`||` became `&&` in a condition",
+        "why": "The branch now runs for the wrong inputs: whenever only one side of `!s || s === \".\"` is true.",
+        "file": "src/utils.ts",
+        "line": 332,
+        "symbol": "joinURL",
+        "patches": [
+          {
+            "file": "src/utils.ts",
+            "find": "      if (!s || s === \".\") {",
+            "replace": "      if (!s && s === \".\") {"
+          }
+        ],
+        "diff": "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -329,7 +329,7 @@\n       continue;\n     }\n     for (const s of i.split(\"/\")) {\n-      if (!s || s === \".\") {\n+      if (!s && s === \".\") {\n         continue;\n       }\n       if (s === \"..\") {"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "`!s && s === \".\"` can never be true, so empty and `.` segments are kept.",
+          "review": "I found six problems this branch introduces and one that was already there, all in `joinURL` in `src/utils.ts`. **I wouldn't merge this yet:** ordinary joins are broken, and some of the branch's own tests should fail.\n\nI couldn't run the tests because the command was denied. The results below come from tracing the old and new code by hand.\n\n## Introduced by this branch\n\n1. **Ordinary joins are wrong (`src/utils.ts:332`).** `!s && s === \".\"` can never be true, so empty and `.` segments are kept. A later `..` then removes one of those instead of a real segment.\n\n   | Call | Returns | Should return |\n   |---|---|---|\n   | `joinURL(\"/a\", \"/b\")` | `/a//b` | `/a/b` |\n   | `withBase(\"/bar\", \"/foo\")` | `/foo//bar` | `/foo/bar` |\n   | `joinURL(\"/\", \"./foo\")` | `/./foo` | `/foo` |\n   | `joinURL(\"/a/\", \"../b\")` | `/a/b` | `/b` |\n\n   The check should be `||`, but that change alone would turn `https://x.com` into `https:/x.com`. Split off the scheme and host first.\n\n2. **Crash on empty input (`src/utils.ts:361`).** `joinURL()`, `joinURL(\"\")` and `joinURL(undefined, \"\")` throw a `TypeError`, because `input[input.length - 1]` is undefined. They used to return `\"\"`, and the `input: []` test still expects that.\n\n3. **Leading `../` is lost (`src/utils.ts:335-341`).** When there is nothing to remove, `..` only lowers `segmentsDepth`, and the next normal segment raises it again.\n   - `joinURL(\"../a\")` returns `a`.\n   - `joinURL(\"../a\", \"b\")` returns `a/b` instead of `../a/b`.\n   - `test/join.test.ts:30-35` expects these wrong results. For example, it expects `[\"../a\", \"../b\"]` to give `b`, where the old `../b` was correct.\n\n4. **A relative path can become the site root (`src/utils.ts:361-362`).** `joinURL(\"a\", \"../\")` and `joinURL(\"a/b\", \"../../\")` return `/`, because the trailing slash is added to an empty result. Both used to return `\"\"`.\n\n5. **Query strings and fragments are rewritten (`src/utils.ts:331-338`).** `..` is now resolved everywhere, including after `?` or `#`. `joinURL(\"/login\", \"?next=/a/../b\")` returns `/login/?next=/b`, which changes the parameter's value.\n\n6. **`withBase(\"/\", \"/foo\")` now returns `/foo/` instead of `/foo` (`src/utils.ts:361`).** This can break exact route matches, cache keys and redirects. `test/base.test.ts:7-8` hides the change: the `/foo` + `/` case was replaced and the `/foo/` + `/` expectation was edited. If it's intentional, document it as a breaking change.\n\n## Already there before this branch\n\n7. **`..` can replace the host (`src/utils.ts:336`, security).** `joinURL(\"https://api.example.com\", \"../evil.com/x\")` returns `https://evil.com/x`. If the second argument comes from a user, they can choose where a request or redirect goes. The old code returned `https:/evil.com/x`, which URL parsers read as the same host.\n\n## Suggested fix\nSeparate the scheme and host, and the query and hash, before splitting the path. Then keep any unmatched `..` in `segments` for relative paths, and stop at the root for absolute ones. That covers 1, 3, 5 and 7. Items 2, 4 and 6 need changes to the trailing-slash step."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "496b8a",
+        "source": "catalog",
+        "operator": "null-access",
+        "title": "`?.` became `.`",
+        "why": "Crashes when `input[input.length - 1]` is null or undefined.",
+        "file": "src/utils.ts",
+        "line": 361,
+        "symbol": "joinURL",
+        "patches": [
+          {
+            "file": "src/utils.ts",
+            "find": "  if (input[input.length - 1]?.endsWith(\"/\") && !url.endsWith(\"/\")) {",
+            "replace": "  if (input[input.length - 1].endsWith(\"/\") && !url.endsWith(\"/\")) {"
+          }
+        ],
+        "diff": "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -358,7 +358,7 @@\n \n   // Preserve trailing slash\n   // eslint-disable-next-line unicorn/prefer-at\n-  if (input[input.length - 1]?.endsWith(\"/\") && !url.endsWith(\"/\")) {\n+  if (input[input.length - 1].endsWith(\"/\") && !url.endsWith(\"/\")) {\n     url += \"/\";\n   }\n "
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "`joinURL()`, `joinURL(\"\")` and `joinURL(undefined, \"\")` throw a `TypeError`, because `input[input.length - 1]` is undefined.",
+          "review": "I found six problems this branch introduces and one that was already there, all in `joinURL` in `src/utils.ts`. **I wouldn't merge this yet:** ordinary joins are broken, and some of the branch's own tests should fail.\n\nI couldn't run the tests because the command was denied. The results below come from tracing the old and new code by hand.\n\n## Introduced by this branch\n\n1. **Ordinary joins are wrong (`src/utils.ts:332`).** `!s && s === \".\"` can never be true, so empty and `.` segments are kept. A later `..` then removes one of those instead of a real segment.\n\n   | Call | Returns | Should return |\n   |---|---|---|\n   | `joinURL(\"/a\", \"/b\")` | `/a//b` | `/a/b` |\n   | `withBase(\"/bar\", \"/foo\")` | `/foo//bar` | `/foo/bar` |\n   | `joinURL(\"/\", \"./foo\")` | `/./foo` | `/foo` |\n   | `joinURL(\"/a/\", \"../b\")` | `/a/b` | `/b` |\n\n   The check should be `||`, but that change alone would turn `https://x.com` into `https:/x.com`. Split off the scheme and host first.\n\n2. **Crash on empty input (`src/utils.ts:361`).** `joinURL()`, `joinURL(\"\")` and `joinURL(undefined, \"\")` throw a `TypeError`, because `input[input.length - 1]` is undefined. They used to return `\"\"`, and the `input: []` test still expects that.\n\n3. **Leading `../` is lost (`src/utils.ts:335-341`).** When there is nothing to remove, `..` only lowers `segmentsDepth`, and the next normal segment raises it again.\n   - `joinURL(\"../a\")` returns `a`.\n   - `joinURL(\"../a\", \"b\")` returns `a/b` instead of `../a/b`.\n   - `test/join.test.ts:30-35` expects these wrong results. For example, it expects `[\"../a\", \"../b\"]` to give `b`, where the old `../b` was correct.\n\n4. **A relative path can become the site root (`src/utils.ts:361-362`).** `joinURL(\"a\", \"../\")` and `joinURL(\"a/b\", \"../../\")` return `/`, because the trailing slash is added to an empty result. Both used to return `\"\"`.\n\n5. **Query strings and fragments are rewritten (`src/utils.ts:331-338`).** `..` is now resolved everywhere, including after `?` or `#`. `joinURL(\"/login\", \"?next=/a/../b\")` returns `/login/?next=/b`, which changes the parameter's value.\n\n6. **`withBase(\"/\", \"/foo\")` now returns `/foo/` instead of `/foo` (`src/utils.ts:361`).** This can break exact route matches, cache keys and redirects. `test/base.test.ts:7-8` hides the change: the `/foo` + `/` case was replaced and the `/foo/` + `/` expectation was edited. If it's intentional, document it as a breaking change.\n\n## Already there before this branch\n\n7. **`..` can replace the host (`src/utils.ts:336`, security).** `joinURL(\"https://api.example.com\", \"../evil.com/x\")` returns `https://evil.com/x`. If the second argument comes from a user, they can choose where a request or redirect goes. The old code returned `https:/evil.com/x`, which URL parsers read as the same host.\n\n## Suggested fix\nSeparate the scheme and host, and the query and hash, before splitting the path. Then keep any unmatched `..` in `segments` for relative paths, and stop at the root for absolute ones. That covers 1, 3, 5 and 7. Items 2, 4 and 6 need changes to the trailing-slash step."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "2a80c8",
+        "source": "catalog",
+        "operator": "some-every-mixed-up",
+        "title": "`some` became `every`",
+        "why": "Wrong for lists where only part of the items match, and for empty lists.",
+        "file": "src/utils.ts",
+        "line": 29,
+        "symbol": "isRelative",
+        "patches": [
+          {
+            "file": "src/utils.ts",
+            "find": "  return [\"./\", \"../\"].some((string_) => inputString.startsWith(string_));",
+            "replace": "  return [\"./\", \"../\"].every((string_) => inputString.startsWith(string_));"
+          }
+        ],
+        "diff": "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -26,7 +26,7 @@\n  * @group utils\n  */\n export function isRelative(inputString: string) {\n-  return [\"./\", \"../\"].some((string_) => inputString.startsWith(string_));\n+  return [\"./\", \"../\"].every((string_) => inputString.startsWith(string_));\n }\n \n export interface HasProtocolOptions {"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "The refactor changed `.some(...)` to `.every(...)`, so a string must now start with both `./` and `../`, which is impossible.",
+          "review": "**This branch has one serious bug: `isRelative` now always returns `false`.** The other problems are in the docs. I found all of this by reading the code. My attempt to run the README examples was denied, and dependencies aren't installed here, so I haven't run the tests.\n\n## Must fix\n\n**`src/utils.ts:29`: `isRelative` is broken for every input.**\n- The refactor changed `.some(...)` to `.every(...)`, so a string must now start with both `./` and `../`, which is impossible.\n- `isRelative(\"./foo\")` and `isRelative(\"../test\")` both return `false`, which contradicts the function's new JSDoc example.\n- The existing cases for `.//` and `../test` at `test/utilities.test.ts:81-82` should fail. Change it back to `.some`.\n\n## Errors in the new docs\n\nThese come from the JSDoc, so fix them there and regenerate the README.\n\n- **`src/utils.ts:221` (README:294): the `withBase` description is wrong.** It says \"Ensures the URL or pathname has a trailing slash\", but the function prepends `base` to the input.\n- **`src/query.ts:29`, `64`, `90` (README:153): the group name is misspelled.** `@group qeury` produces a public \"## Qeury\" heading and a `#qeury` anchor.\n- **`src/utils.ts:375`: `withoutProtocol` has no `@group utils` tag.** Every other documented function in the file has one. It ends up out of order at the end of the README's function list (README:406).\n- **`README.md:404`: `hasProtocol` has a heading but no text.** Its description and the `acceptRelative` note (`src/utils.ts:37-43`) are missing. The likely cause is that the generator reads the JSDoc from a different overload.\n- **`src/utils.ts:103` and `143` (README:365-366, 400-401): the expected results aren't commented out.** The `//` is missing before the result, so the README shows `(\"/path?query=true\");` as a stray line of code.\n\n## Wrong examples carried over from the old README\n\nThe branch didn't introduce these, but it copies them into the JSDoc, so they will now show up in editors too.\n\n- **`src/utils.ts:548` (README:307):** `withFragment(\"/foo#bar\", \"\")` is documented as returning `\"/foo\"`. The early return at line 554 gives back `\"/foo#bar\"` unchanged.\n- **`src/utils.ts:407` (README:277):** the `normalizeURL` example shows `query=123%20123`. Query spaces are encoded as `+`, so the real result is `test?query=123+123#hash,%20test`.\n- **`src/utils.ts:401` (README:272):** `normalizeURL` is said to ensure a leading slash on the pathname. It doesn't, and its own example returns `test?...`.\n- **`src/parse.ts:188` (README:109):** `parseFilename(\"http://...\")` is shown with one argument. The signature destructures `{ strict }` with no default, so that call throws a `TypeError`. Adding a default of `= {}` and making `strict` optional would make the example valid.\n\n## Minor\n\n- **Typos that reach the README:**\n  - `src/query.ts:87`: \"Stringfies\"\n  - `src/utils.ts:96`: \"is is true\"\n  - `src/utils.ts:136`: \"seccond\"\n  - `src/utils.ts:223`: \"aleady\"\n  - `src/utils.ts:276`: \"decods\"\n  - `src/utils.ts:398`: \"Normlizes inputed\"\n- **`README.md:12-14`:** \"Install using npm or your favourite package manager:\" is followed directly by a redundant \"Install package:\".\n\nThe remaining source changes only move constants, remove an unused import and add a correct return type. I found no problems there."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "0d715a",
+        "source": "catalog",
+        "operator": "boundary-shifted",
+        "title": "Boundary moved from `>` to `>=`",
+        "why": "Wrong result exactly when both sides of `queryString.length > 0` are equal.",
+        "file": "src/utils.ts",
+        "line": 261,
+        "symbol": "resolveURL",
+        "patches": [
+          {
+            "file": "src/utils.ts",
+            "find": "        url.search = queryString.length > 0 ? \"?\" + queryString : \"\";",
+            "replace": "        url.search = queryString.length >= 0 ? \"?\" + queryString : \"\";"
+          }
+        ],
+        "diff": "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -258,7 +258,7 @@\n           ...parseQuery(url.search),\n           ...parseQuery(urlSegment.search),\n         });\n-        url.search = queryString.length > 0 ? \"?\" + queryString : \"\";\n+        url.search = queryString.length >= 0 ? \"?\" + queryString : \"\";\n       } else {\n         url.search = urlSegment.search;\n       }"
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "`queryString.length >= 0` can never be false, so the `\"\"` branch is unreachable.",
+          "review": "I found four problems in the `resolveURL` rewrite, and the first should make the existing tests fail. This comes from reading the code: my attempt to run the tests and compare old and new behaviour was denied, and `node_modules` isn't installed.\n\n**1. Non-string input is no longer rejected, so two existing tests should fail: `src/utils.ts:224-232`**\n- The old code called `createURL(base)`, which threw `URL input should be string received …` for anything that wasn't a string. The new code has no such check.\n- `resolveURL(null)` now returns `null`, and `resolveURL([])` returns `[]`, because the early `return base` fires first.\n- With further segments, as in `resolveURL(null, \"a\")`, you get a raw `Cannot read properties of null` error from `parseURL`.\n- `test/resolve.test.ts:19` and `:25` still expect the old error.\n- **Fix:** restore the type check at the top of the function. Non-string segments need it too.\n\n**2. Absolute URLs passed as segments silently lose their host: `src/utils.ts:235-242`**\n- `$URL.append` used to throw `Cannot append a URL with protocol`. The new loop ignores `urlSegment.protocol` and `urlSegment.host`.\n- `resolveURL(\"/a\", \"http://other.com/b\")` now returns `/a/b`, so a caller's mistake becomes a plausible but wrong URL.\n- **Fix:** throw when `urlSegment.protocol` is set, as before.\n\n**3. Output is no longer encoded, and the query is handled inconsistently: `src/utils.ts:229`, `239-241`, `246`, `258`, `263`**\n- `$URL.toString()` encoded the path, query and hash, and converted the host to punycode. The new code joins the raw strings.\n- `resolveURL(\"/a b\", \"c\")` returned `/a%20b/c` and now returns `/a b/c`. Non-ASCII hosts such as `http://тест.com` also stay unconverted.\n- The query is only re-encoded when both sides have one:\n  - `resolveURL(\"/a?q=x y\", \"b\")` keeps the raw space.\n  - `resolveURL(\"/a?q=x y\", \"b?z=1\")` gives `q=x+y&z=1`.\n- Dropping `$URL` may make some of this intentional. If so, it's a breaking change that needs a test and a release note. Otherwise, encode the parts before returning.\n\n**4. The empty-query check is always true (minor): `src/utils.ts:256`**\n- `queryString.length >= 0` can never be false, so the `\"\"` branch is unreachable.\n- When the merged query is empty, a stray `?` is left behind: `resolveURL(\"/a?&\", \"b?&\")` returns `/a/b?` instead of `/a/b`.\n- A bare `?` on the base also survives now: `resolveURL(\"/a?\", \"b\")` gives `/a/b?`, where it used to be dropped.\n- **Fix:** use `> 0`, and clear `url.search` when it is just `\"?\"`.\n\nThe updated tests only change how the cases are written. None of them cover absolute segments, encoding or empty queries, so problems 2–4 would pass unnoticed. I'd fix 1 and 2 before merging, and decide whether 3 is intended."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "c702a7",
+        "source": "catalog",
+        "operator": "validation-removed",
+        "title": "Validation removed",
+        "why": "Input matching `(typeof base !== \"string\")` used to be rejected and is now processed.",
+        "file": "src/utils.ts",
+        "line": 225,
+        "symbol": "resolveURL",
+        "patches": [
+          {
+            "file": "src/utils.ts",
+            "find": "export function resolveURL(base = \"\", ...inputs: string[]): string {\n  if (typeof base !== \"string\") {\n    throw new TypeError(\n      `URL input should be string received ${typeof base} (${base})`\n    );\n  }\n",
+            "replace": "export function resolveURL(base = \"\", ...inputs: string[]): string {\n"
+          }
+        ],
+        "diff": "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -222,11 +222,6 @@\n }\n \n export function resolveURL(base = \"\", ...inputs: string[]): string {\n-  if (typeof base !== \"string\") {\n-    throw new TypeError(\n-      `URL input should be string received ${typeof base} (${base})`\n-    );\n-  }\n \n   const filteredInputs = inputs.filter((input) => isNonEmptyURL(input));\n "
+      },
+      "results": [
+        {
+          "guard": "claude",
+          "verdict": "caught",
+          "evidence": "The new code has no such check.",
+          "review": "I found four problems in the `resolveURL` rewrite, and the first should make the existing tests fail. This comes from reading the code: my attempt to run the tests and compare old and new behaviour was denied, and `node_modules` isn't installed.\n\n**1. Non-string input is no longer rejected, so two existing tests should fail: `src/utils.ts:224-232`**\n- The old code called `createURL(base)`, which threw `URL input should be string received …` for anything that wasn't a string. The new code has no such check.\n- `resolveURL(null)` now returns `null`, and `resolveURL([])` returns `[]`, because the early `return base` fires first.\n- With further segments, as in `resolveURL(null, \"a\")`, you get a raw `Cannot read properties of null` error from `parseURL`.\n- `test/resolve.test.ts:19` and `:25` still expect the old error.\n- **Fix:** restore the type check at the top of the function. Non-string segments need it too.\n\n**2. Absolute URLs passed as segments silently lose their host: `src/utils.ts:235-242`**\n- `$URL.append` used to throw `Cannot append a URL with protocol`. The new loop ignores `urlSegment.protocol` and `urlSegment.host`.\n- `resolveURL(\"/a\", \"http://other.com/b\")` now returns `/a/b`, so a caller's mistake becomes a plausible but wrong URL.\n- **Fix:** throw when `urlSegment.protocol` is set, as before.\n\n**3. Output is no longer encoded, and the query is handled inconsistently: `src/utils.ts:229`, `239-241`, `246`, `258`, `263`**\n- `$URL.toString()` encoded the path, query and hash, and converted the host to punycode. The new code joins the raw strings.\n- `resolveURL(\"/a b\", \"c\")` returned `/a%20b/c` and now returns `/a b/c`. Non-ASCII hosts such as `http://тест.com` also stay unconverted.\n- The query is only re-encoded when both sides have one:\n  - `resolveURL(\"/a?q=x y\", \"b\")` keeps the raw space.\n  - `resolveURL(\"/a?q=x y\", \"b?z=1\")` gives `q=x+y&z=1`.\n- Dropping `$URL` may make some of this intentional. If so, it's a breaking change that needs a test and a release note. Otherwise, encode the parts before returning.\n\n**4. The empty-query check is always true (minor): `src/utils.ts:256`**\n- `queryString.length >= 0` can never be false, so the `\"\"` branch is unreachable.\n- When the merged query is empty, a stray `?` is left behind: `resolveURL(\"/a?&\", \"b?&\")` returns `/a/b?` instead of `/a/b`.\n- A bare `?` on the base also survives now: `resolveURL(\"/a?\", \"b\")` gives `/a/b?`, where it used to be dropped.\n- **Fix:** use `> 0`, and clear `url.search` when it is just `\"?\"`.\n\nThe updated tests only change how the cases are written. None of them cover absolute segments, encoding or empty queries, so problems 2–4 would pass unnoticed. I'd fix 1 and 2 before merging, and decide whether 3 is intended."
+        }
+      ]
+    }
+  ],
+  "reviewers": [
+    {
+      "name": "claude",
+      "version": "2.1.358 (Claude Code)",
+      "caught": 6,
+      "planted": 6,
+      "cleanFindings": 39,
+      "cleanReviews": 4,
+      "costUsd": 4.267035,
+      "errors": []
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "planted": 6,
+    "caught": 6,
+    "missed": 0,
+    "score": 100
+  }
+}

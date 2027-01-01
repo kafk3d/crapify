@@ -1,29 +1,37 @@
 {
-  "name": "crapify-tools",
-  "version": "1.0.0",
-  "description": "Ultra-fast developer productivity tools for code cleanup and optimization",
-  "private": true,
+  "name": "crapifyme",
+  "version": "2.0.0",
+  "description": "Plants realistic bugs in a copy of your repo and shows who misses them: your tests, your type checker, or your AI code reviewer.",
+  "type": "module",
+  "bin": {
+    "crapifyme": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "grammars",
+    "skills"
+  ],
   "scripts": {
-    "build": "npm run build:unified",
-    "build:unified": "cd packages/crapifyme && npm run build",
-    "dev": "lerna run dev --parallel",
-    "clean": "lerna run clean --parallel && rm -rf dist",
-    "test": "lerna run test",
-    "prepublish": "npm run clean && npm run build",
-    "publish": "lerna publish",
-    "publish:unified": "cd packages/crapifyme && npm publish",
-    "version:patch": "lerna version patch",
-    "version:minor": "lerna version minor",
-    "version:major": "lerna version major"
+    "build": "tsdown && node scripts/copy-grammars.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "format": "prettier --write src test scripts",
+    "check": "npm run typecheck && npm run build && npm test",
+    "prepublishOnly": "npm run check"
   },
   "keywords": [
-    "cli",
-    "developer-tools",
-    "code-cleanup",
-    "productivity",
-    "comments",
+    "ai-code-review",
+    "mutation-testing",
+    "bug-injection",
+    "test-quality",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "agent-skill",
     "typescript",
-    "monorepo"
+    "javascript",
+    "python",
+    "cli"
   ],
   "author": "kafked",
   "license": "MIT",
@@ -36,16 +44,20 @@
     "url": "https://github.com/kafk3d/crapify/issues"
   },
   "engines": {
-    "node": ">=16.0.0",
-    "npm": ">=7.0.0"
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "picocolors": "^1.1.1",
+    "web-tree-sitter": "^0.27.3"
   },
   "devDependencies": {
-    "@types/node": "^24.3.0",
-    "lerna": "^8.2.3",
-    "prettier": "^3.6.2",
-    "typescript": "^5.9.2"
-  },
-  "workspaces": [
-    "packages/*"
-  ]
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.3",
+    "tree-sitter-javascript": "^0.25.0",
+    "tree-sitter-python": "^0.25.0",
+    "tree-sitter-typescript": "^0.23.2",
+    "tsdown": "^0.23.13",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
 }
