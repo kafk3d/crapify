@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.3.1 (2027-01-01)
+
+- Fewer harmless bugs in JavaScript and TypeScript: a boundary that moves in `i < n && list[i] < x` only reads past the end of the list, where the condition ends anyway
+
 ## 2.3.0 (2027-01-01)
 
 - Godot: `npx crapifyme` works in games written in GDScript, with GUT, gdUnit4, or plain test scripts and scenes. 21 kinds of bugs, most of them only known from games

@@ -20,6 +20,52 @@ const isExit = (node: Node | null): boolean => {
 	return body.length > 0 && body.length <= 3 && isExit(body.at(-1)!);
 };
 
+const ORDER = new Set(['<', '<=', '>', '>=']);
+/** `i`, `i + 2` or `n - 1` as a name and what is added to it. */
+const shifted = (text: string): [name: string, by: number] | null => {
+	const m = /^([\w$.]+?)(?:\s*([+-])\s*(\d+))?$/.exec(text);
+	return m && [m[1]!, m[3] ? Number(m[2] + m[3]) : 0];
+};
+
+/**
+ * `i < n && list[i] < x`: one step further reads past the end of the list. That gives undefined, no
+ * comparison with it is true, and so the condition ends as before. The same goes for
+ * `i > 0 && list[i - 1] > x`. Taken to hold for a limit by any name, as it mostly is the length.
+ */
+const readsPastTheEnd = (node: Node): boolean => {
+	const op = operatorToken(node)?.type;
+	let [index, limit] = [node.childForFieldName('left'), node.childForFieldName('right')];
+	if (op === '>' && !/^-?\d+$/.test(limit?.text ?? '')) [index, limit] = [limit, index];
+	else if (op !== '<' && op !== '>') return false;
+	if (index?.type !== 'identifier' || !limit) return false;
+	const down = op === '>' && /^-?\d+$/.test(limit.text);
+	const end = down ? null : shifted(limit.text);
+	if (!down && !end) return false;
+
+	// What is asked right after it in the same chain of `&&`.
+	const isAnd = (n: Node | null) =>
+		n?.type === 'binary_expression' && operatorToken(n)?.type === '&&';
+	let at = node;
+	while (isAnd(at.parent) && at.parent!.childForFieldName('right')?.id === at.id) at = at.parent!;
+	if (!isAnd(at.parent)) return false;
+	let next = at.parent!.childForFieldName('right');
+	while (isAnd(next)) next = next!.childForFieldName('left');
+	if (next?.type !== 'binary_expression' || !ORDER.has(operatorToken(next)!.type)) return false;
+
+	return [next.childForFieldName('left'), next.childForFieldName('right')].some(side => {
+		if (side?.type !== 'subscript_expression') return false;
+		const list = side.childForFieldName('object')!.text;
+		const place = side.childForFieldName('index')!;
+		// `at(i)` lies as far out as `i` does.
+		const inner = place.type === 'call_expression' ? args(place) : [place];
+		const read = inner.length === 1 ? shifted(inner[0]!.text) : null;
+		if (read?.[0] !== index!.text) return false;
+		if (down) return place.type !== 'call_expression' && Number(limit!.text) + read[1] < 0;
+		const [name, by] = end!;
+		return (!name.endsWith('.length') || name === `${list}.length`) && by + read[1] >= 0;
+	});
+};
+
 /** `x.name(...)` → the property node, for a call expression. */
 const method = (node: Node): Node | null => {
 	const fn = node.childForFieldName('function');
@@ -108,6 +154,7 @@ export const jsOperators: Operator[] = [
 			const op = operatorToken(node);
 			const next = op && flipBoundary(op.type);
 			if (!op || !next || HOUSEKEEPING.test(node.text) || sameWhenEqual(node)) return null;
+			if (readsPastTheEnd(node)) return null;
 			return {
 				edits: [swap(op, next)],
 				title: `Boundary moved from \`${op.type}\` to \`${next}\``,
