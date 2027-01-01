@@ -1,0 +1,25 @@
+name: crapify
+on:
+  pull_request:
+    paths: ['src/**', 'test/**', 'action/**', 'action.yml']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  crapify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      # The version in this pull request tests itself.
+      - uses: ./
+        with:
+          bugs: '4'
+          copy: grammars
+        env:
+          CRAPIFY_COMMAND: node ${{ github.workspace }}/dist/cli.js
