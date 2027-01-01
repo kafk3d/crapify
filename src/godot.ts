@@ -256,7 +256,7 @@ export class GodotSuite {
 		if (skipped.length)
 			parts.push(`${skipped.length} did not fit into the time, which --budget extends`);
 		if (!parts.length) return null;
-		return `Used ${Object.keys(green).length} of ${this.tests.length} Godot tests: ${parts.join(', ')}.`;
+		return `Used ${Object.keys(green).length} of ${this.tests.length} Godot tests: ${parts.join(', ')}. The others may notice some of the missed bugs.`;
 	}
 }
 
