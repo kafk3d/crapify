@@ -2,6 +2,13 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.2.0 (2027-01-01)
+
+- Faster with Vitest, Jest and pytest: crapify learns from its first run which tests get to which bug, and tries those first. The rest run only when nobody noticed
+- Fixed: with Vitest and Jest a bug could be reported as missed when only a test that starts the program as a separate process catches it. Missed bugs now get a try on the whole suite first
+- Coverage is switched off while crapify runs Vitest and Jest
+- Fewer harmless bugs: a boundary that moves in `a > b ? a : b` or `if (a > b) b = a` changes nothing
+
 ## 2.1.1 (2027-01-01)
 
 - Published from GitHub Actions with a signed record of the commit that it was built from. The tool itself has not changed

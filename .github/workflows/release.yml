@@ -18,6 +18,7 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm ci --ignore-scripts
+      - run: pipx install pytest && echo "$(pipx environment --value PIPX_LOCAL_VENVS)/pytest/bin" >> "$GITHUB_PATH"
       - name: Publish, unless this version is already on npm
         run: |
           version=$(node -p 'require("./package.json").version')

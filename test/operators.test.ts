@@ -174,6 +174,16 @@ describe('harmless bugs found by benchmarks', () => {
 			fn('if (a > compactionThreshold) go();'),
 			fn('if (a > threshold) go();')
 		],
+		['boundary-shifted', 'a.ts', fn('return a > b ? a : b;'), fn('return a > b ? a : 0;')],
+		['boundary-shifted', 'a.ts', fn('if (a > b) { b = a; }'), fn('if (a > b) { b = a + 1; }')],
+		['boundary-shifted', 'a.ts', fn('if (a < b) a = b;'), fn('if (a < b) a = b; else go();')],
+		[
+			'boundary-shifted',
+			'a.py',
+			def('return a if a > b else b'),
+			def('return a if a > b else a - b')
+		],
+		['boundary-shifted', 'a.py', def('if a > b:\n        b = a'), def('if a > b:\n        b += a')],
 		[
 			'boundary-shifted',
 			'a.py',
