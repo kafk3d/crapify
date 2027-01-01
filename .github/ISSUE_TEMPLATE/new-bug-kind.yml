@@ -1,0 +1,24 @@
+name: New kind of bug
+description: A mistake that crapify should plant
+labels: [new bug kind]
+body:
+  - type: textarea
+    id: example
+    attributes:
+      label: Before and after
+      description: A short example. Best of all is one that really happened to you.
+    validations:
+      required: true
+  - type: textarea
+    id: harm
+    attributes:
+      label: What goes wrong for a user?
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options: [JavaScript and TypeScript, Python, Both, Another one]
+    validations:
+      required: true
