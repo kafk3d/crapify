@@ -1,4 +1,4 @@
-name: crapify
+name: crapifyme
 description: Plants bugs in the change of a pull request and comments which ones your tests miss
 author: kafked
 branding:
