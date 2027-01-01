@@ -232,7 +232,8 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			);
 		}
 	}
-	bugs = bugs.slice(0, options.limit);
+	// Of a game there are spare bugs, as it is not known yet which ones its tests get to.
+	bugs = bugs.filter((b, i) => games.has(b.file) || i < (options.limit ?? Infinity));
 
 	say('running the tests without bugs');
 	const files = [...new Set(bugs.map(b => b.file))];
@@ -259,6 +260,32 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 		notes.push(
 			`Skipped ${broken.size} ${broken.size === 1 ? 'file' : 'files'}. ${[...broken.values()][0]}`
 		);
+
+	if (games.size) {
+		const told: Bug[] = [];
+		for (const bug of bugs) {
+			const command = broken.has(bug.file) ? null : await suites.firstGreen(first, bug.file);
+			if (command?.suite && suites.isMarked(bug)) {
+				const { green, skipped } = command.suite.state;
+				const there = suites.visitors(first, command, bug) ?? [];
+				// Only a test that was left out could tell, so this one would say nothing.
+				if (!there.some(t => t in green) && (there.length || skipped.length)) continue;
+			}
+			told.push(bug);
+		}
+		if (!told.length)
+			throw new UserError(
+				[
+					'No test that passes here gets to this code. Allow more time with --budget.',
+					...notes
+				].join('\n')
+			);
+		if (told.length < Math.min(bugs.length, options.limit ?? Infinity))
+			notes.push(
+				`Planted ${told.length} ${told.length === 1 ? 'bug' : 'bugs'} only, as the tests that were left out are the only ones that get to the other places.`
+			);
+		bugs = told.slice(0, options.limit);
+	}
 
 	if (beds.length > 1 && !usual.suite && usual.label !== shared?.label) {
 		// Suites that share a port or a database fail only side by side, which would look like a catch.

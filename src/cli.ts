@@ -212,7 +212,7 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 				'Found nothing to break. crapify works on JavaScript, TypeScript, Python and GDScript code.'
 			);
 		// Godot refuses some of them later, as types are checked there.
-		const spare = found.some(b => isGodot(b.file)) ? Math.ceil(limit / 2) : 0;
+		const spare = found.some(b => isGodot(b.file)) ? limit * 4 : 0;
 		bugs = pick(found, limit + spare, seed);
 		title = cover!.title;
 	}
