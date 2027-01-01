@@ -394,7 +394,7 @@ async function fix(repo: Repo, flags: Flags, seed: number): Promise<void> {
 			? `${JSON.stringify(result, null, 2)}\n`
 			: flags.md
 				? fixToMarkdown(result)
-				: fixToTerminal(result)
+				: fixToTerminal(result, repo.scope ? repo.root : undefined)
 	);
 	if (problem) throw new UserError(`The tests could not be added to your files: ${problem}`);
 }

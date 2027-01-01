@@ -171,9 +171,8 @@ function outcome(fix: Fix): string {
 	return `no test for it: ${reason}`;
 }
 
-const addWith = (report: FixReport): string => `git apply "${report.patchFile}"`;
-
-export function fixToTerminal(report: FixReport): string {
+/** `root` is given when the user is in a subfolder, where git apply would skip files elsewhere. */
+export function fixToTerminal(report: FixReport, root?: string): string {
 	const marks = {
 		fixed: pc.green('✓ '),
 		covered: pc.green('✓ '),
@@ -191,7 +190,12 @@ export function fixToTerminal(report: FixReport): string {
 	if (report.patch) out.push(colored(report.patch.trimEnd()), '');
 	out.push(pc.bold(fixHeadline(report)));
 	if (report.applied) out.push(pc.dim('They are in your working tree, not committed'));
-	else if (report.patchFile) out.push('', `Read them above, then add them with:`, addWith(report));
+	else if (report.patchFile)
+		out.push(
+			'',
+			`Read them above, then add them with:`,
+			`git ${root ? `-C "${root}" ` : ''}apply "${report.patchFile}"`
+		);
 	const harmless = report.fixes.filter(f => f.status === 'harmless');
 	if (harmless.length)
 		out.push(
