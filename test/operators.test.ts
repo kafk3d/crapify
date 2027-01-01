@@ -208,6 +208,49 @@ describe('harmless bugs found by benchmarks', () => {
 	});
 });
 
+describe('a condition that reads one step past the end', () => {
+	// The comparison with the element itself stays fair game, so only the first one is looked at.
+	const moved = async (condition: string, file = 'a.ts') => {
+		const before = file.endsWith('.py')
+			? def(`return ${condition}`)
+			: fn(`while (${condition}) i++;`);
+		return (await plant(file, before, 'boundary-shifted')).some(after =>
+			/^[\s\S]*(while \(|return )(ready && )?\w+ (<=|>=) /.test(after)
+		);
+	};
+
+	it.each([
+		'i < n && list[i] <= x',
+		'n > i && list[i] < x',
+		'i < list.length && x > list[i]',
+		'ready && i < n && list[i] < x',
+		'i < n && list[i] < x && go(i)',
+		'i < n - 1 && list[i] > list[i + 1]',
+		'i > 0 && list[i - 1] > x',
+		'slot < slots && map[place(slot)] <= wall[0]'
+	])('ends the same way: %s', async condition => {
+		expect(await moved(condition)).toBe(false);
+	});
+
+	it.each([
+		'i < n',
+		'i < n || list[i] < x',
+		'i < n && list[i] !== x',
+		'i < n && list[i].size < x',
+		'i < n && go(i) && list[i] < x',
+		'i < n && list[j] < x',
+		'i < n - 1 && list[i] < x',
+		'i < other.length && list[i] < x',
+		'i > 0 && list[i] > x'
+	])('goes wrong: %s', async condition => {
+		expect(await moved(condition)).toBe(true);
+	});
+
+	it('is an error in Python', async () => {
+		expect(await moved('i < n and a[i] < x', 'a.py')).toBe(true);
+	});
+});
+
 describe('planting', () => {
 	it('writes diffs that git accepts', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'ops-'));
