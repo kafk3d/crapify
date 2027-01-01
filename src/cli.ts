@@ -197,8 +197,7 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 	return report('tests', repo, seed, [title], results, [], notes);
 }
 
-const COST =
-	'This uses your own plan or API key. With a large model one review can cost $0.50 or more at API prices.';
+const COST = 'This counts towards the limits of your plan, or uses your API credit.';
 
 async function confirm(question: string, flags: Flags): Promise<void> {
 	if (flags.yes) return;
@@ -254,7 +253,6 @@ async function reviews(repo: Repo, flags: Flags, seed: number): Promise<Report> 
 			);
 		if (made.rejected.length)
 			notes.push(`${made.rejected.length} written bugs were thrown out for lack of proof.`);
-		if (made.costUsd) notes.push(`Writing the bugs cost $${made.costUsd.toFixed(2)}.`);
 		variants = group(cover, made.bugs);
 	} else if (flags.missed || flags.bug) {
 		const ids =

@@ -47,7 +47,7 @@ npx crapifyme review --reviewer-cmd "my-reviewer --base main"
 
 With `--devious`, each bug has to get past your existing tests, and a new test has to pass on your code and fail on the bug. So the difficulty grows with the models, and every bug is proven to be real. Those tests are written by the agent and run on your machine, in the copy.
 
-Reviews use your own plan or API key. crapify tells you how many it will run and asks first. Our runs with Claude cost $0.50 to $0.70 per review at API prices.
+Reviews use your own plan or API key. crapify tells you how many it will run and asks first.
 
 In [a first test](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) Claude Code caught all 17 planted bugs in two libraries. Five of them were devious, written for [ufo](https://github.com/unjs/ufo): with each one in place, all 489 of ufo's own tests still passed. Claude also made 63 remarks on the same changes with nothing planted. So with a strong reviewer, watch the noise, and look at your tests first.
 

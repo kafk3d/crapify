@@ -77,15 +77,12 @@ export function toTerminal(report: Report): string {
 	if (report.reviewers.length) {
 		out.push('');
 		const width = Math.max(...report.reviewers.map(r => r.name.length), 8);
-		out.push(pc.dim(`${'reviewer'.padEnd(width)}  caught  findings on clean code  cost`));
+		out.push(pc.dim(`${'reviewer'.padEnd(width)}  caught  findings on clean code`));
 		for (const r of report.reviewers) {
 			const clean = r.cleanReviews
 				? `${r.cleanFindings} in ${plural(r.cleanReviews, 'review')}`
 				: '-';
-			const cost = r.costUsd === null ? '-' : `$${r.costUsd.toFixed(2)}`;
-			out.push(
-				`${r.name.padEnd(width)}  ${`${r.caught}/${r.planted}`.padEnd(6)}  ${clean.padEnd(22)}  ${cost}`
-			);
+			out.push(`${r.name.padEnd(width)}  ${`${r.caught}/${r.planted}`.padEnd(6)}  ${clean}`);
 			if (r.models.length) out.push(pc.dim(`  ${r.models.join(', ')}`));
 			for (const e of r.errors) out.push(pc.yellow(`  ${r.name}: ${e}`));
 		}
