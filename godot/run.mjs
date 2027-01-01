@@ -202,7 +202,10 @@ if (mode === 'learn' || mode === 'again') {
 	process.exit(Object.keys(state.green).length ? 0 : 1);
 }
 
-const tests = (named.length ? named : Object.keys(state.green)).filter(t => t in state.green);
+// The quickest first, as the first one to fail settles it.
+const tests = (named.length ? named : Object.keys(state.green))
+	.filter(t => t in state.green)
+	.sort((a, b) => state.green[a] - state.green[b]);
 if (kind === 'program') {
 	for (const test of tests) {
 		const r = await program(test, state.green[test] * 4 + 15_000);

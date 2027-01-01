@@ -2,7 +2,7 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
-## 2.3.0 (unreleased)
+## 2.3.0 (2027-01-01)
 
 - Godot: `npx crapifyme` works in games written in GDScript, with GUT, gdUnit4, or plain test scripts and scenes. 21 kinds of bugs, most of them only known from games
 - `--godot <path>` chooses the Godot to use
