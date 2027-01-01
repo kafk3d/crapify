@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 1 60 60" width="120" height="120" role="img" aria-label="crapify">
+<style>
+.eye{transform-box:fill-box;transform-origin:center;animation:blink 5.5s infinite}
+.pupil{transform:translateX(3.6px);animation:look 11s ease-in-out infinite}
+@keyframes blink{0%,44%,48%,51%,55%,100%{transform:scaleY(1)}46%,53%{transform:scaleY(.08)}}
+@keyframes look{0%,22%,100%{transform:translateX(3.6px)}25%,46%{transform:translateX(-3.6px)}49%,64%{transform:translate(0,3.6px)}67%,80%{transform:translate(2.6px,-2.6px)}}
+@media(prefers-reduced-motion:reduce){.eye,.pupil{animation:none}}
+</style>
+<path fill="#e58b76" d="M33 5C39.5 7.5 41.5 12 39.5 16C44 16.8 47.8 19 50 22.7A13 13 0 0 1 54.3 41.2C58 42.6 60 46.6 60 50.4C60 55.2 56.3 58 51.5 58H12.5C7.7 58 4 55.2 4 50.4C4 46.6 6 42.6 9.7 41.2A13 13 0 0 1 14 22.7C16.2 19 20 17.8 25.5 16.6C31.5 15.3 34.6 11.5 33 5Z"/>
+<g class="eye"><circle cx="20.5" cy="34" r="11.5" fill="#fff" stroke="#e58b76" stroke-width="3"/><circle class="pupil" cx="20.5" cy="34" r="5.4" fill="#292524"/></g>
+<g class="eye"><circle cx="43.5" cy="34" r="11.5" fill="#fff" stroke="#e58b76" stroke-width="3"/><circle class="pupil" cx="43.5" cy="34" r="5.4" fill="#292524"/></g>
+</svg>

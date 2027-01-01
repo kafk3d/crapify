@@ -1,0 +1,18 @@
+name: Harmless bug
+description: crapify planted something that makes no difference
+labels: [harmless bug]
+body:
+  - type: textarea
+    id: diff
+    attributes:
+      label: The planted bug
+      description: Output of `npx crapifyme show <id>`, or the part of it that you can share
+      render: diff
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it change nothing?
+    validations:
+      required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/kafk3d/crapify/discussions
+    about: Ask how something works, or show what crapify found
+  - name: Security problem
+    url: https://github.com/kafk3d/crapify/security/advisories/new
+    about: Please report it in private

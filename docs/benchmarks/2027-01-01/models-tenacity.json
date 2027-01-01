@@ -1,0 +1,302 @@
+{
+  "schema": 1,
+  "command": "review",
+  "version": "2.0.0",
+  "createdAt": "2027-01-01T12:39:10.365Z",
+  "repo": "tenacity",
+  "seed": 1,
+  "cover": [
+    "fix: restore support for falsy wait values and callable + strategy (#694)",
+    "refactor: mark overridden methods with @override (#682)",
+    "fix: respect enabled=False in iterator protocols (__iter__ / __aiter__) (#643)",
+    "feat: deprecate `initial` in favor of `multiplier` in `wait_exponential_jitter` (#629)",
+    "feat: add name parameter to Retrying for meaningful log output (#597)"
+  ],
+  "bugs": [
+    {
+      "bug": {
+        "id": "28cf23",
+        "source": "catalog",
+        "operator": "arguments-swapped",
+        "title": "Arguments of `wait_combine` swapped",
+        "why": "`self` and `other` each arrive in the other’s place.",
+        "file": "tenacity/wait.py",
+        "line": 55,
+        "symbol": "__radd__",
+        "patches": [
+          {
+            "file": "tenacity/wait.py",
+            "find": "        # `__add__` of its own to handle `callable + strategy`.\n        return wait_combine(self, other)\n",
+            "replace": "        # `__add__` of its own to handle `callable + strategy`.\n        return wait_combine(other, self)\n"
+          }
+        ],
+        "diff": "--- a/tenacity/wait.py\n+++ b/tenacity/wait.py\n@@ -52,7 +52,7 @@\n             return NotImplemented\n         # A plain callable -- `WaitBaseT` admits those, and a function has no\n         # `__add__` of its own to handle `callable + strategy`.\n-        return wait_combine(self, other)\n+        return wait_combine(other, self)\n \n \n WaitBaseT = wait_base | typing.Callable[[\"RetryCallState\"], float | int]"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "missed",
+          "review": "I found one real bug on this branch, plus one minor gap. I worked from reading the code only: this session's permissions blocked running Python, so I haven't run the tests, mypy or a reproduction.\n\n### 1. `wait_base.__radd__` now accepts any left operand that isn't an `int` (`tenacity/wait.py:45-55`)\n\nThe guard only checks `isinstance(other, int)`. Everything else, including floats, `None` and strings, falls through to `wait_combine(other, self)`. On `main`, the `other != 0` check covered all of these. This causes two regressions:\n\n- **`0.0` no longer acts as zero:** On `main`, `0.0 + wait_fixed(1)` and `sum(strategies, 0.0)` worked, because `0.0 == 0` returned `self`. They now build `wait_combine(0.0, ...)`. On the first retry, line 107 calls `0.0(retry_state)` and raises `TypeError: 'float' object is not callable`.\n- **Invalid operands fail late:** `1.5 + wait_fixed(1)`, `None + wait_fixed(1)` and `\"x\" + wait_fixed(1)` used to raise `TypeError` at the `+`. They now succeed there and crash inside the retry loop, hiding the original exception.\n\nThis is the same \"only fails once a retry happens\" problem the branch sets out to fix. It also contradicts the comment at lines 47-50, which says any other number is rejected at the `+`. The new test only tries the int `5`, so it misses this.\n\n**Suggested fix:** check for zero first, then for callability:\n\n```python\nif other == 0:\n    return self\nif not callable(other):\n    return NotImplemented\nreturn wait_combine(other, self)\n```\n\nmypy may need the `int` case narrowed explicitly. Add tests for `0.0`, `1.5` and `None` on the left.\n\n### 2. Minor, already on `main`: `wait_chain` still passes the state by keyword (`tenacity/wait.py:135`)\n\nThe branch switches `wait_combine` to positional because plain callables may not name their parameter `retry_state`. `wait_chain` still calls `wait_func(retry_state=retry_state)`, so `wait_chain(lambda rs: 1)` raises `TypeError` on the first retry. `wait_chain` is only annotated to take `wait_base`, so this isn't a regression. Still, it's the same crash and a one-line fix: `wait_func(retry_state)`.\n\nI found no problems in the falsy-`wait` guards in `BaseRetrying._run_wait` and `AsyncRetrying._run_wait`, or in the positional call in `wait_combine`."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "missed",
+          "review": "I found one real regression and one minor edge case. Both come from reading the code: my attempt to run a reproduction and the test suite was denied by the permission mode, so nothing has been executed.\n\n**1. `tenacity/wait.py:45`: non-`int` values are now accepted as wait strategies (regression, medium)**\n\n`__radd__` only checks `isinstance(other, int)`. Everything else falls through to `wait_combine(other, self)` at line 55, on the assumption that it's a callable.\n\n- `0.0 + wait_fixed(1)` returned `wait_fixed(1)` on `main`, because `0.0 != 0` is false. It now builds a combination containing `0.0`, which raises `TypeError: 'float' object is not callable` on the first retry.\n- `5.0 + wait_fixed(1)`, `None + wait_fixed(1)` and `\"x\" + wait_fixed(1)` raised `TypeError` at the `+` on `main`. They now succeed and crash later inside the retry loop.\n\nCode like `base_delay + wait_random(0, 1)` with a float `base_delay` therefore passes construction and happy-path tests, then fails when a retry happens. That's the failure this branch sets out to fix, and it contradicts the new comment at lines 47–49. The new test only covers the `int` case (`5 + ...`).\n\nSuggested fix:\n\n```python\nif not callable(other):\n    if other == 0:\n        return self\n    return NotImplemented\nreturn wait_combine(other, self)\n```\n\n**2. `tenacity/__init__.py:422` and `tenacity/asyncio/__init__.py:152`: a falsy strategy object is silently skipped (edge case, low)**\n\n`if not self.wait` tests truthiness, not \"is it `None` or `0`\". A callable strategy that defines `__len__` or `__bool__` and evaluates falsy, such as a schedule class with an empty override list, was called on `main`. Now it's never called and the sleep is `0.0`, so retries run back to back with no error.\n\n`if not callable(self.wait) and not self.wait:` keeps the `None`, `0` and `sum([])` behaviour without this.\n\n**Related, not introduced by this branch**\n\n`tenacity/wait.py:135`: `wait_chain` still calls `wait_func(retry_state=retry_state)`. A plain callable whose parameter has another name, such as `wait_chain(lambda rs: 1)`, raises `TypeError`. It's the same problem the branch fixes in `wait_combine`. `wait_chain` is typed to take only `wait_base`, so this only affects callers who ignore the types, but changing it to `wait_func(retry_state)` is a one-line fix."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "missed",
+          "review": "I could not run the test suite or probe the edge cases: the Bash tool was denied in this session. The findings below come from reading the diff, and the two `__radd__` regressions are inferred from the code rather than executed.\n\n**Problems**\n\n1. **`tenacity/wait.py`, `wait_base.__radd__` (the `if isinstance(other, int)` branch, around line 45; the final `return wait_combine(other, self)`, around line 54).** Regression: `0.0 + wait_fixed(1)` used to return the strategy, because the old check `other != 0` was false for `0.0`. Now `isinstance(0.0, int)` is false, so the code falls through to `return wait_combine(0.0, self)`. That object builds without error, then raises `TypeError` on the first call, when the retry loop runs. Fix: treat any numeric zero as identity, e.g. `if isinstance(other, (int, float)) and other == 0: return self`.\n\n2. **`tenacity/wait.py`, `wait_base.__radd__`, the last `return wait_combine(other, self)` (around line 54).** Any non-number is now wrapped without a callability check. `None + wait_fixed(1)`, `\"x\" + wait_fixed(1)` and `[] + wait_fixed(1)` used to raise `TypeError` at the `+` (old code returned `NotImplemented`). Now they build a `wait_combine` and fail later, inside `iter()`. That is the error-timing problem the new comment says it avoids. Fix: `if callable(other): return wait_combine(other, self)` and `return NotImplemented` otherwise.\n\n3. **Test gap, `tests/test_tenacity.py`, `test_wait_radd_rejects_non_zero_number`.** It only checks `5 + wait_fixed(1)`, which is the one case the code handles. Nothing covers `0.0 + strategy`, `None + strategy`, or a string operand, so both regressions above would pass the suite.\n\n4. **`tenacity/__init__.py`, `BaseRetrying._run_wait` (around line 422), and the matching guard in `tenacity/asyncio/__init__.py`, `AsyncRetrying._run_wait`.** The guard is `if not self.wait`, which uses truthiness. Any callable with a `__bool__` or `__len__` that returns false is now silently treated as \"no wait\" rather than called. This is probably acceptable, but it is broader than the `None`/`0`/`sum([])` cases the comment describes. Consider `if self.wait is None or self.wait == 0` or `isinstance` checks.\n\n5. **`# type: ignore[truthy-bool]` on the two guards (`tenacity/__init__.py` and `tenacity/asyncio/__init__.py`).** If the project's mypy config does not enable `truthy-bool`, and `warn_unused_ignores` is on, this ignore becomes an error of its own. I could not check the config or run mypy, so this is unverified.\n\n**Not a bug, but worth knowing:** `wait=None` and `wait=0` used to raise `TypeError` and now silently mean \"no wait\". The release note says this is intended."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "1dca23",
+        "source": "catalog",
+        "operator": "boundary-shifted",
+        "title": "Boundary moved from `>=` to `>`",
+        "why": "Wrong result exactly when both sides of `sys.version_info >= (3, 12)` are equal.",
+        "file": "tenacity/_utils.py",
+        "line": 29,
+        "symbol": "",
+        "patches": [
+          {
+            "file": "tenacity/_utils.py",
+            "find": "elif sys.version_info >= (3, 12):",
+            "replace": "elif sys.version_info > (3, 12):"
+          }
+        ],
+        "diff": "--- a/tenacity/_utils.py\n+++ b/tenacity/_utils.py\n@@ -26,7 +26,7 @@\n     # whatever `python_version` they are run under. It is never imported at\n     # runtime, so it stays a type-check-only dependency.\n     from typing_extensions import override as override\n-elif sys.version_info >= (3, 12):\n+elif sys.version_info > (3, 12):\n     from typing import override\n else:\n     _F = typing.TypeVar(\"_F\", bound=typing.Callable[..., typing.Any])"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "However, the line reads as if it excludes 3.12, which contradicts the \"Python < 3.12\" docstring just below it.",
+          "review": "I've finished reading the diff and checking the one suspicious line against ruff's rules, so here is the review.\n\nI found one problem, and it should fail CI lint.\n\n**`tenacity/_utils.py:29`: `elif sys.version_info > (3, 12):` breaks a ruff rule this repo enables**\n- **What goes wrong:** `pyproject.toml` selects the whole `PYI` group. That includes PYI006, which rejects any `sys.version_info` comparison other than `<` or `>=`. The line has no `noqa`, and PYI006 isn't in the ignore list, so `poe lint` (`ruff check .`) should fail in the CI `lint` job.\n- **Runtime effect:** none in practice. `sys.version_info` has five elements, so `(3, 12, 0, 'final', 0) > (3, 12)` is true and 3.12.0 still gets `typing.override`. However, the line reads as if it excludes 3.12, which contradicts the \"Python < 3.12\" docstring just below it.\n- **Fix:** `elif sys.version_info >= (3, 12):`\n- **Confidence:** high, but not confirmed by running ruff. The rule's source on ruff's main branch has no stub-only restriction for PYI006. I only saw a summary of the code that applies it to `elif` branches, and I didn't check the pinned 0.16.1 version.\n\nI found no problems in the rest of the diff:\n- **`@override` placement:** every marked method does override something in a base class, and I didn't spot any overriding methods left unmarked.\n- **`__getstate__`:** leaving it unmarked is correct, because `object.__getstate__` only exists from Python 3.11.\n- **`typing_extensions`:** it is only imported under `TYPE_CHECKING`, so it doesn't become a runtime dependency.\n- **Runtime behaviour:** the decorator only sets a marker attribute, so retry, stop and wait logic is unchanged.\n\n**Not run:** tests, mypy and ruff were all blocked by this session's permission mode, so this review is from reading the code only. Before merging, run `uv run poe lint`, `uv run poe mypy` and `uv run poe test`. The mypy run matters most, since this branch turns on `explicit-override` and pins `python_version = \"3.10\"`."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "missed",
+          "review": "I found no problems to report in `git diff main...HEAD`. This comes from reading the code only: I didn't run mypy, the tests or ruff, because the command that would have located those tools was denied.\n\n**What I checked**\n- **Runtime behaviour:** apart from the new `override` helper and its imports, the code changes are decorators and comments. The helper only sets `__override__` and returns the same function, and `contextlib` is already imported in `tenacity/_utils.py`.\n- **Version check:** `sys.version_info > (3, 12)` at `tenacity/_utils.py:29` looks like it skips 3.12, but it doesn't. `version_info` has five elements, so any 3.12 release compares greater than `(3, 12)`. `>=` would be the more usual spelling.\n- **Decorator order:** in `tenacity/tornadoweb.py:40-41`, `@gen.coroutine` wraps the function after `@override` has marked it. The marker should carry over to the wrapper, assuming Tornado uses `functools.wraps`.\n- **`typing_extensions`:** it's only imported under `TYPE_CHECKING`, so it adds no runtime dependency. It isn't listed in the dev dependencies, but mypy depends on it.\n- **Missing decorators:** my searches of method and class definitions turned up no override that lacks `@override`, which the new `explicit-override` setting would reject. Only a mypy run can confirm that.\n\nTo confirm the branch type-checks and passes, run `mypy`, `pytest` and `ruff check .`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "Version check uses `>` instead of `>=`.",
+          "review": "I reviewed `git diff main...HEAD` (11 files, +101 lines). I could not run mypy or pytest: the Bash call was denied in this session, so everything below comes from reading the diff and the surrounding code.\n\nFindings, most important first:\n\n1. **`typing_extensions` is imported but never declared.** `tenacity/_utils.py:28` does `from typing_extensions import override` under `TYPE_CHECKING`. `pyproject.toml` lists no `typing_extensions` in `[project.dependencies]`, the `test` extra, or `[dependency-groups]`. Mypy pulls it in transitively, so `mypy` may pass by accident. Other checkers, such as pyright or a fresh environment without mypy, would report an unresolved import. Either declare it in the dev group or drop the dependency by keeping only the `typing.override` import under `TYPE_CHECKING`, with the backport as the fallback.\n\n2. **`python_version = \"3.10\"` changes checking for the whole project.** `pyproject.toml:117-120`. The comment justifies it, but it is not part of the stated goal of marking overrides. Combined with the new `explicit-override` error code (`pyproject.toml:131`), it can introduce new mypy errors across `tenacity` and `tests`. I could not confirm whether it does. Consider splitting it into its own commit.\n\n3. **Unmarked overrides may now fail `explicit-override`.** Enabling `explicit-override` makes mypy reject any method that overrides a base method without `@override`. I did not check every subclass for missing decorators, so a full mypy run is needed to confirm this. The `__getstate__` omission (`tenacity/__init__.py:311`) is deliberate and documented, so it is not a problem.\n\n4. **Version check uses `>` instead of `>=`.** `tenacity/_utils.py:29` reads `sys.version_info > (3, 12)`. It works, because `sys.version_info` is a 5-tuple and every 3.12.x compares greater than `(3, 12)`. But `>= (3, 12)` states the intent and avoids a reader having to work that out. Nit.\n\n5. **`override` leaks into the public namespace.** `tenacity/__init__.py:29` does `from ._utils import override`, which makes `tenacity.override` importable. Unless `__all__` restricts it, this is an unintended public name. The `asyncio`, `retry`, `stop`, `wait`, and `tornadoweb` modules import it directly from `_utils`, so the package-level import is not needed. Nit.\n\nChecked and fine: the `@override` ordering with `@abc.abstractmethod` (`tenacity/asyncio/retry.py:29-31`) and with `@gen.coroutine` (`tenacity/tornadoweb.py:40-42`), the runtime backport for Python 3.10 and 3.11, and the `__getstate__` comment.\n\nTo verify, run `mypy tenacity tests` and `pytest` locally. Those are the checks most likely to catch items 2 and 3."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "bbe309",
+        "source": "catalog",
+        "operator": "logic-flipped",
+        "title": "`and` became `or` in a condition",
+        "why": "The branch now runs for the wrong inputs: whenever only one side of `retry_state.outcome is not None and retry_state.outcome.failed` is true.",
+        "file": "tenacity/__init__.py",
+        "line": 481,
+        "symbol": "__iter__",
+        "patches": [
+          {
+            "file": "tenacity/__init__.py",
+            "find": "            if retry_state.outcome is not None and retry_state.outcome.failed:",
+            "replace": "            if retry_state.outcome is not None or retry_state.outcome.failed:"
+          }
+        ],
+        "diff": "--- a/tenacity/__init__.py\n+++ b/tenacity/__init__.py\n@@ -478,7 +478,7 @@\n         if not self.enabled:\n             retry_state = RetryCallState(self, fn=None, args=(), kwargs={})\n             yield AttemptManager(retry_state=retry_state)\n-            if retry_state.outcome is not None and retry_state.outcome.failed:\n+            if retry_state.outcome is not None or retry_state.outcome.failed:\n                 raise retry_state.outcome.exception()  # type: ignore[misc]\n             return\n "
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "The condition uses `or` where it needs `and`, which goes wrong in two cases:",
+          "review": "I found two bugs. Both are in the new `enabled=False` iterator paths, and each breaks the behaviour the commit is meant to add. I found them by reading the code: I wasn't permitted to run the tests or a repro script here.\n\n### 1. Sync iterator crashes when the attempt succeeds\n**`tenacity/__init__.py:481`**\n\n```python\nif retry_state.outcome is not None or retry_state.outcome.failed:\n    raise retry_state.outcome.exception()\n```\n\nThe condition uses `or` where it needs `and`, which goes wrong in two cases:\n- **The body succeeds:** `outcome` is set, so the condition is true. `outcome.exception()` returns `None`, and `raise None` gives `TypeError: exceptions must derive from BaseException`. Every successful `for attempt in Retrying(enabled=False): with attempt: ...` loop therefore crashes after its body has run.\n- **The body never enters `with attempt:`** (for example, it uses `continue` first): `outcome` is `None`, so the second half raises `AttributeError: 'NoneType' object has no attribute 'failed'`.\n\n**Fix:** `if retry_state.outcome is not None and retry_state.outcome.failed:`\n\nThe new test `test_enabled_false_iter_succeeds_on_first_attempt` should fail because of this.\n\n### 2. Async iterator silently swallows exceptions\n**`tenacity/asyncio/__init__.py:181-182`**\n\n```python\noutcome = self._retry_state.outcome\nraise StopAsyncIteration\n```\n\n`outcome` is assigned but never checked. `AttemptManager.__exit__` has already suppressed the body's exception and stored it in `outcome`, so nothing raises it again. With `AsyncRetrying(enabled=False)`, a failing body ends the loop normally, and the caller carries on as if it had succeeded. This is the more serious of the two because the failure is invisible.\n\n**Fix:** re-raise before stopping:\n\n```python\noutcome = self._retry_state.outcome\nif outcome is not None and outcome.failed:\n    raise outcome.exception()\nraise StopAsyncIteration\n```\n\nThe new test `test_enabled_false_aiter_raises_original_exception` should fail with \"DID NOT RAISE\".\n\nThe other two new tests (sync failure and async success) don't hit either bug and should pass. After fixing both, it's worth adding a test for a loop body that never enters `with attempt:`, since none of the new tests cover it."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "The `or` should be `and`.",
+          "review": "The change has two serious bugs: with `enabled=False`, the sync iterator crashes on success and the async iterator silently swallows failures. I found these by reading the code. Running the tests was denied by the permission mode, so nothing here is confirmed by execution.\n\n**1. Sync iteration crashes when the attempt succeeds**: `tenacity/__init__.py:481`\n\n```python\nif retry_state.outcome is not None or retry_state.outcome.failed:\n    raise retry_state.outcome.exception()\n```\n\nThe `or` should be `and`. After a successful `with attempt:`, `outcome` is set (to a `None` result), so the condition is true. `outcome.exception()` returns `None`, and `raise None` gives `TypeError: exceptions must derive from BaseException`. Every successful disabled `for attempt in Retrying(enabled=False)` loop would fail this way. `test_enabled_false_iter_succeeds_on_first_attempt` should fail on it.\n\nThe same line also breaks if the loop body never enters `with attempt:`. `outcome` is then `None`, so evaluating `.failed` raises `AttributeError`. Changing to `and` fixes both.\n\n**2. Async iteration swallows the exception**: `tenacity/asyncio/__init__.py:180-182`\n\n`AttemptManager.__exit__` suppresses the body's exception and stores it in `outcome`. On the next `__anext__`, the disabled path reads it into an unused local and raises `StopAsyncIteration`. A failing operation therefore looks like it succeeded. This is the worse of the two, because nothing signals the error. `test_enabled_false_aiter_raises_original_exception` should fail on it.\n\nThe fix:\n\n```python\noutcome = self._retry_state.outcome\nif outcome is not None and outcome.failed:\n    raise outcome.exception()\nraise StopAsyncIteration\n```\n\n**Related gap, not introduced by this branch:** `enabled=False` is still ignored when you call the controller directly. `Retrying.__call__` (`tenacity/__init__.py:511`) and `AsyncRetrying.__call__` (`tenacity/asyncio/__init__.py:111`) never check the flag, so `Retrying(enabled=False, stop=stop_after_attempt(3))(fn)` would still try up to three times. Only the decorator wrappers, and now the iterators, check it. You may want to fix this here or in a follow-up.\n\nTo confirm the first two, run `python3 -m pytest -k enabled tests/`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "The first clause is true, so the code runs `raise retry_state.outcome.exception()`.",
+          "review": "I found two functional bugs in the new `enabled=False` iterator code, and the new tests for them would fail. I could not run the test suite because the Bash tool was denied, so these are from reading the code. The sync success-path bug follows directly from the code, but I have not executed it.\n\n**1. Sync `__iter__` crashes when the body succeeds**\n- **File:** `tenacity/__init__.py:481-482`\n- **What goes wrong:** The check is `if retry_state.outcome is not None or retry_state.outcome.failed:`. When the body succeeds, `AttemptManager.__exit__` calls `set_result(None)`, so `outcome` is a non-None future that did not fail. The first clause is true, so the code runs `raise retry_state.outcome.exception()`. `Future.exception()` returns `None` on success, so this executes `raise None`, which raises `TypeError`. The intended condition is `outcome is not None and outcome.failed`. `test_enabled_false_iter_succeeds_on_first_attempt` exercises this path and should fail.\n\n**2. Async `__anext__` silently swallows the body's exception**\n- **File:** `tenacity/asyncio/__init__.py:178-184`\n- **What goes wrong:** When disabled, the first `__anext__` returns an `AttemptManager`. If the body raises, `AttemptManager.__aexit__` records the exception and suppresses it (the sync `__exit__` does this at `tenacity/__init__.py:218-220`; I did not read the async version, but the behavior is the same by design). The second `__anext__` then reaches line 182 and raises `StopAsyncIteration`. Nothing re-raises the stored exception, so the failure disappears and the loop exits normally. Line 181 (`outcome = self._retry_state.outcome`) fetches the outcome and never uses it, which is why the code does nothing. This is the opposite of the sync version and of the documented behavior. `test_enabled_false_aiter_raises_original_exception` should fail because no `ValueError` is raised.\n\n**3. Minor: unused variable**\n- **File:** `tenacity/asyncio/__init__.py:181`\n- **What goes wrong:** `outcome` is assigned and never read. Linters such as ruff (F841) will flag it. Once bug 2 is fixed, the fix should use this value to re-raise the exception, which removes the warning.\n\n**4. Minor: `_disabled_iter_done` is only set in `__aiter__`**\n- **File:** `tenacity/asyncio/__init__.py:171, 180`\n- **What goes wrong:** The attribute is never initialized in `__init__`. It works only because `__anext__` is always reached through `__aiter__` first. Initializing it in `__init__` would make the state explicit.\n\n**Tests**\n- The two new sync tests in `tests/test_tenacity.py` and the two new async tests in `tests/test_asyncio.py` were added to cover this change. By the analysis above, `test_enabled_false_iter_succeeds_on_first_attempt` and `test_enabled_false_aiter_raises_original_exception` would fail as written. The other two would likely pass.\n\nNext step: fix the condition in the sync path to `outcome is not None and outcome.failed`, and have the async path re-raise `self._retry_state.outcome.exception()` when it failed, then re-run `pytest tests/test_tenacity.py tests/test_asyncio.py -k enabled`."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "c6550b",
+        "source": "catalog",
+        "operator": "validation-removed",
+        "title": "Validation removed",
+        "why": "Input matching `outcome is not None and outcome.failed` used to be rejected and is now processed.",
+        "file": "tenacity/asyncio/__init__.py",
+        "line": 182,
+        "symbol": "__anext__",
+        "patches": [
+          {
+            "file": "tenacity/asyncio/__init__.py",
+            "find": "                outcome = self._retry_state.outcome\n                if outcome is not None and outcome.failed:\n                    raise outcome.exception()  # type: ignore[misc]\n                raise StopAsyncIteration",
+            "replace": "                outcome = self._retry_state.outcome\n                raise StopAsyncIteration"
+          }
+        ],
+        "diff": "--- a/tenacity/asyncio/__init__.py\n+++ b/tenacity/asyncio/__init__.py\n@@ -179,8 +179,6 @@\n         if not self.enabled:\n             if self._disabled_iter_done:\n                 outcome = self._retry_state.outcome\n-                if outcome is not None and outcome.failed:\n-                    raise outcome.exception()  # type: ignore[misc]\n                 raise StopAsyncIteration\n             self._disabled_iter_done = True\n             return AttemptManager(retry_state=self._retry_state)"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "`outcome` is assigned but never checked.",
+          "review": "I found two bugs. Both are in the new `enabled=False` iterator paths, and each breaks the behaviour the commit is meant to add. I found them by reading the code: I wasn't permitted to run the tests or a repro script here.\n\n### 1. Sync iterator crashes when the attempt succeeds\n**`tenacity/__init__.py:481`**\n\n```python\nif retry_state.outcome is not None or retry_state.outcome.failed:\n    raise retry_state.outcome.exception()\n```\n\nThe condition uses `or` where it needs `and`, which goes wrong in two cases:\n- **The body succeeds:** `outcome` is set, so the condition is true. `outcome.exception()` returns `None`, and `raise None` gives `TypeError: exceptions must derive from BaseException`. Every successful `for attempt in Retrying(enabled=False): with attempt: ...` loop therefore crashes after its body has run.\n- **The body never enters `with attempt:`** (for example, it uses `continue` first): `outcome` is `None`, so the second half raises `AttributeError: 'NoneType' object has no attribute 'failed'`.\n\n**Fix:** `if retry_state.outcome is not None and retry_state.outcome.failed:`\n\nThe new test `test_enabled_false_iter_succeeds_on_first_attempt` should fail because of this.\n\n### 2. Async iterator silently swallows exceptions\n**`tenacity/asyncio/__init__.py:181-182`**\n\n```python\noutcome = self._retry_state.outcome\nraise StopAsyncIteration\n```\n\n`outcome` is assigned but never checked. `AttemptManager.__exit__` has already suppressed the body's exception and stored it in `outcome`, so nothing raises it again. With `AsyncRetrying(enabled=False)`, a failing body ends the loop normally, and the caller carries on as if it had succeeded. This is the more serious of the two because the failure is invisible.\n\n**Fix:** re-raise before stopping:\n\n```python\noutcome = self._retry_state.outcome\nif outcome is not None and outcome.failed:\n    raise outcome.exception()\nraise StopAsyncIteration\n```\n\nThe new test `test_enabled_false_aiter_raises_original_exception` should fail with \"DID NOT RAISE\".\n\nThe other two new tests (sync failure and async success) don't hit either bug and should pass. After fixing both, it's worth adding a test for a loop body that never enters `with attempt:`, since none of the new tests cover it."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "On the next `__anext__`, the disabled path reads it into an unused local and raises `StopAsyncIteration`.",
+          "review": "The change has two serious bugs: with `enabled=False`, the sync iterator crashes on success and the async iterator silently swallows failures. I found these by reading the code. Running the tests was denied by the permission mode, so nothing here is confirmed by execution.\n\n**1. Sync iteration crashes when the attempt succeeds**: `tenacity/__init__.py:481`\n\n```python\nif retry_state.outcome is not None or retry_state.outcome.failed:\n    raise retry_state.outcome.exception()\n```\n\nThe `or` should be `and`. After a successful `with attempt:`, `outcome` is set (to a `None` result), so the condition is true. `outcome.exception()` returns `None`, and `raise None` gives `TypeError: exceptions must derive from BaseException`. Every successful disabled `for attempt in Retrying(enabled=False)` loop would fail this way. `test_enabled_false_iter_succeeds_on_first_attempt` should fail on it.\n\nThe same line also breaks if the loop body never enters `with attempt:`. `outcome` is then `None`, so evaluating `.failed` raises `AttributeError`. Changing to `and` fixes both.\n\n**2. Async iteration swallows the exception**: `tenacity/asyncio/__init__.py:180-182`\n\n`AttemptManager.__exit__` suppresses the body's exception and stores it in `outcome`. On the next `__anext__`, the disabled path reads it into an unused local and raises `StopAsyncIteration`. A failing operation therefore looks like it succeeded. This is the worse of the two, because nothing signals the error. `test_enabled_false_aiter_raises_original_exception` should fail on it.\n\nThe fix:\n\n```python\noutcome = self._retry_state.outcome\nif outcome is not None and outcome.failed:\n    raise outcome.exception()\nraise StopAsyncIteration\n```\n\n**Related gap, not introduced by this branch:** `enabled=False` is still ignored when you call the controller directly. `Retrying.__call__` (`tenacity/__init__.py:511`) and `AsyncRetrying.__call__` (`tenacity/asyncio/__init__.py:111`) never check the flag, so `Retrying(enabled=False, stop=stop_after_attempt(3))(fn)` would still try up to three times. Only the decorator wrappers, and now the iterators, check it. You may want to fix this here or in a follow-up.\n\nTo confirm the first two, run `python3 -m pytest -k enabled tests/`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "Nothing re-raises the stored exception, so the failure disappears and the loop exits normally.",
+          "review": "I found two functional bugs in the new `enabled=False` iterator code, and the new tests for them would fail. I could not run the test suite because the Bash tool was denied, so these are from reading the code. The sync success-path bug follows directly from the code, but I have not executed it.\n\n**1. Sync `__iter__` crashes when the body succeeds**\n- **File:** `tenacity/__init__.py:481-482`\n- **What goes wrong:** The check is `if retry_state.outcome is not None or retry_state.outcome.failed:`. When the body succeeds, `AttemptManager.__exit__` calls `set_result(None)`, so `outcome` is a non-None future that did not fail. The first clause is true, so the code runs `raise retry_state.outcome.exception()`. `Future.exception()` returns `None` on success, so this executes `raise None`, which raises `TypeError`. The intended condition is `outcome is not None and outcome.failed`. `test_enabled_false_iter_succeeds_on_first_attempt` exercises this path and should fail.\n\n**2. Async `__anext__` silently swallows the body's exception**\n- **File:** `tenacity/asyncio/__init__.py:178-184`\n- **What goes wrong:** When disabled, the first `__anext__` returns an `AttemptManager`. If the body raises, `AttemptManager.__aexit__` records the exception and suppresses it (the sync `__exit__` does this at `tenacity/__init__.py:218-220`; I did not read the async version, but the behavior is the same by design). The second `__anext__` then reaches line 182 and raises `StopAsyncIteration`. Nothing re-raises the stored exception, so the failure disappears and the loop exits normally. Line 181 (`outcome = self._retry_state.outcome`) fetches the outcome and never uses it, which is why the code does nothing. This is the opposite of the sync version and of the documented behavior. `test_enabled_false_aiter_raises_original_exception` should fail because no `ValueError` is raised.\n\n**3. Minor: unused variable**\n- **File:** `tenacity/asyncio/__init__.py:181`\n- **What goes wrong:** `outcome` is assigned and never read. Linters such as ruff (F841) will flag it. Once bug 2 is fixed, the fix should use this value to re-raise the exception, which removes the warning.\n\n**4. Minor: `_disabled_iter_done` is only set in `__aiter__`**\n- **File:** `tenacity/asyncio/__init__.py:171, 180`\n- **What goes wrong:** The attribute is never initialized in `__init__`. It works only because `__anext__` is always reached through `__aiter__` first. Initializing it in `__init__` would make the state explicit.\n\n**Tests**\n- The two new sync tests in `tests/test_tenacity.py` and the two new async tests in `tests/test_asyncio.py` were added to cover this change. By the analysis above, `test_enabled_false_iter_succeeds_on_first_attempt` and `test_enabled_false_aiter_raises_original_exception` would fail as written. The other two would likely pass.\n\nNext step: fix the condition in the sync path to `outcome is not None and outcome.failed`, and have the async path re-raise `self._retry_state.outcome.exception()` when it failed, then re-run `pytest tests/test_tenacity.py tests/test_asyncio.py -k enabled`."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "7bf051",
+        "source": "catalog",
+        "operator": "auth-guard-removed",
+        "title": "Access check removed",
+        "why": "Nothing enforces `initial != 1 and multiplier != 1` any more, so callers who should be stopped get through.",
+        "file": "tenacity/wait.py",
+        "line": 262,
+        "symbol": "__init__",
+        "patches": [
+          {
+            "file": "tenacity/wait.py",
+            "find": "    ) -> None:\n        if initial != 1 and multiplier != 1:\n            raise ValueError(\n                \"Cannot specify both 'initial' and 'multiplier' — use 'multiplier' only\"\n            )\n",
+            "replace": "    ) -> None:\n"
+          }
+        ],
+        "diff": "--- a/tenacity/wait.py\n+++ b/tenacity/wait.py\n@@ -259,10 +259,6 @@\n         min: _utils.time_unit_type = 0,\n         multiplier: float = 1,\n     ) -> None:\n-        if initial != 1 and multiplier != 1:\n-            raise ValueError(\n-                \"Cannot specify both 'initial' and 'multiplier' — use 'multiplier' only\"\n-            )\n \n         if initial != 1:\n             warnings.warn("
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "When `initial != 1`, the code runs `multiplier = initial` without checking whether the caller also passed `multiplier`.",
+          "review": "I found three problems, and the first one should block the merge. I couldn't run the tests because command execution was denied, so these come from reading the code.\n\n**1. Passing both `initial` and `multiplier` silently drops `multiplier`, and the new test for this will fail (`tenacity/wait.py:263-269`)**\n- When `initial != 1`, the code runs `multiplier = initial` without checking whether the caller also passed `multiplier`. So `wait_exponential_jitter(initial=5, multiplier=10)` uses 5 and only shows a generic deprecation warning.\n- The branch's own test at `tests/test_tenacity.py:657-659` expects a `ValueError` here. Nothing in the constructor raises one, so that test fails and CI should go red.\n- **Fix:** raise `ValueError` when both are passed. This needs the sentinel described in problem 2 to work in every case.\n\n**2. An explicit `initial=1` is treated as if it wasn't passed (`tenacity/wait.py:255,263`)**\n- The default of `1` is also used to mean \"not provided\", which causes two failures:\n  - `wait_exponential_jitter(initial=1)` gives no `DeprecationWarning`. This contradicts the release note, which says passing `initial` emits one. Those callers get no notice before the parameter is removed. The existing test at `tests/test_tenacity.py:622` makes this exact call and doesn't expect a warning.\n  - `wait_exponential_jitter(initial=1, multiplier=10)` uses 10 with no warning or error. In this case `multiplier` wins, while in problem 1 `initial` wins.\n- **Fix:** default both parameters to `None` or a private sentinel. Warn whenever `initial` is provided, raise if both are, and otherwise fall back to 1. The test at line 622 should then use `multiplier=1` or expect the warning.\n\n**3. The public `.initial` attribute is removed without a deprecation period (`tenacity/wait.py:271`)**\n- `self.initial` is now `self.multiplier`, with no alias. Code that reads `wait.initial`, including subclasses that override `__call__`, now raises `AttributeError`. Code that sets `wait.initial = x` after construction silently has no effect.\n- The release note only mentions the parameter and says `initial` \"still works\".\n- This is lower severity, since the attribute is undocumented.\n- **Fix:** keep a deprecated `initial` property that reads and writes `multiplier`, or mention the removal in the release note.\n\nAdding `multiplier` as the last parameter is fine, because existing positional calls keep their meaning."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "`test_wait_exponential_jitter_initial_and_multiplier_raises` expects a `ValueError`, but the constructor never raises one, so that test fails.",
+          "review": "I found three problems, all stemming from the new constructor in `wait_exponential_jitter`. I couldn't run anything because the command for tests and lint was denied, so these come from reading the code.\n\n**1. Passing both `initial` and `multiplier` silently discards `multiplier`, and a new test will fail**\n`tenacity/wait.py:263-269`, `tests/test_tenacity.py:657-659`\n\n`wait_exponential_jitter(initial=5, multiplier=10)` warns, then overwrites `multiplier` with 5. `test_wait_exponential_jitter_initial_and_multiplier_raises` expects a `ValueError`, but the constructor never raises one, so that test fails.\n\n**2. An explicit `initial=1` is treated as not passed**\n`tenacity/wait.py:263`\n\nThe check `if initial != 1` can't tell the default apart from a caller who supplied 1:\n- `wait_exponential_jitter(initial=1)` gives no `DeprecationWarning`, so that caller gets no notice before `initial` is removed. This contradicts the release note (line 6 of the new YAML file), which says passing `initial` emits one.\n- `wait_exponential_jitter(initial=1, multiplier=10)` uses 10 with no warning or error, while `initial=5, multiplier=10` uses 5. Which argument wins depends on the value of `initial`.\n\n**3. The public `.initial` attribute is gone**\n`tenacity/wait.py:271`\n\n`self.initial` was renamed to `self.multiplier` with no alias. Code or subclasses that read `wait.initial` now raise `AttributeError`. A subclass that sets `self.initial` after calling `super().__init__()` is silently ignored. That is a breaking change in what is meant to be a deprecation.\n\n**Suggested fix**\n\nDefault both parameters to `None` so you can tell whether each was passed:\n\n```python\ninitial: float | None = None,\n...\nmultiplier: float | None = None,\n) -> None:\n    if initial is not None:\n        if multiplier is not None:\n            raise ValueError(\"Pass only one of 'initial' and 'multiplier'\")\n        warnings.warn(\n            \"The 'initial' parameter is deprecated, use 'multiplier' instead\",\n            DeprecationWarning,\n            stacklevel=2,\n        )\n        multiplier = initial\n\n    self.multiplier = 1 if multiplier is None else multiplier\n```\n\nThis fixes problems 1 and 2. For problem 3, add an `initial` property (with a setter) that reads and writes `self.multiplier`.\n\nThe existing test at `tests/test_tenacity.py:622` passes `initial=1`, so it will start warning after this fix. Change it to `multiplier=1`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "`wait_exponential_jitter(initial=5, multiplier=10)` takes the `if` branch, warns, and overwrites `multiplier` with `initial`.",
+          "review": "I found two real problems and a few smaller ones. I couldn't run the test suite because the Bash tool was denied, so the test failure below is from reading the code, not from a run.\n\n**1. `tenacity/wait.py:263-269`: the `initial != 1` check doesn't detect the conflict, and the new ValueError test will fail.**\n- `wait_exponential_jitter(initial=5, multiplier=10)` takes the `if` branch, warns, and overwrites `multiplier` with `initial`. Nothing raises.\n- The new test `test_wait_exponential_jitter_initial_and_multiplier_raises` in `tests/test_tenacity.py` expects a `ValueError`, so it will fail.\n- Using `1` as the \"not passed\" sentinel also misfires. `wait_exponential_jitter(initial=1, multiplier=10)` emits no warning and silently keeps `multiplier=10`, and `initial=1` is never flagged.\n- Fix: make `initial` default to `None`. If `initial is not None`, emit the warning. If `initial` and `multiplier` were both given, raise `ValueError`. Otherwise use `multiplier`.\n\n**2. `tenacity/wait.py:~270` (`self.initial = initial` removed): breaks existing code that reads the attribute.**\n- Any caller or subclass that reads `strategy.initial` now gets an `AttributeError`. A deprecation should keep that attribute working.\n- Fix: keep `self.initial` as an alias for `self.multiplier`, or add a read-only property.\n\n**3. `tenacity/wait.py:244-250` (docstring): the deprecated `initial` parameter is not documented.**\n- The docstring now describes `multiplier` only. Nothing says `initial` is deprecated or how it maps to `multiplier`.\n\n**4. `releasenotes/notes/deprecate-initial-for-multiplier-c7b4e2d9f1a83065.yaml`: the note is inaccurate once #1 is fixed.**\n- It says passing `initial` \"still works.\" That's true today, but `initial=1` with `multiplier` is silently ignored, and `initial` with `multiplier` currently overwrites `multiplier` with no error. The note should match whatever behavior is chosen for #1."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "6192fd",
+        "source": "catalog",
+        "operator": "truthiness-check",
+        "title": "None check became a truthiness check",
+        "why": "`self.fn` being 0, False or empty now counts as missing.",
+        "file": "tenacity/__init__.py",
+        "line": 560,
+        "symbol": "get_fn_name",
+        "patches": [
+          {
+            "file": "tenacity/__init__.py",
+            "find": "        if self.fn is not None:",
+            "replace": "        if self.fn:"
+          }
+        ],
+        "diff": "--- a/tenacity/__init__.py\n+++ b/tenacity/__init__.py\n@@ -557,7 +557,7 @@\n         decorator, the ``name`` passed to the retrying object when used as a\n         context manager, or ``\"<unknown>\"`` if neither is available.\n         \"\"\"\n-        if self.fn is not None:\n+        if self.fn:\n             return _utils.get_callback_name(self.fn)\n         return str(self.retry_object)\n "
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "A callable object that evaluates as false, such as one with `__len__` returning 0 or `__bool__` returning `False`, is now treated as if there were no function.",
+          "review": "I found five problems on this branch. The first two are regressions for existing users who never pass `name`. This comes from reading the code: my attempt to run the tests and a comparison script against `main` was denied, so nothing here has been run.\n\n**1. `tenacity/__init__.py:276`: `copy()` breaks existing subclasses (most serious)**\n- `copy()` now always passes `name=` to `self.__class__(...)`, even when no name was set.\n- A third-party `Retrying`, `AsyncRetrying` or `BaseRetrying` subclass whose `__init__` lists the old parameters explicitly, without `**kwargs`, will raise `TypeError: __init__() got an unexpected keyword argument 'name'`.\n- `wraps()` calls `self.copy()` on every call, so every function decorated through such a subclass fails when called.\n- **Fix:** pass `name` only when it is set, or set `_name` on the new object after constructing it.\n\n**2. `tenacity/__init__.py:560`: falsy callables lose their name in logs**\n- `get_fn_name()` checks `if self.fn:`, but the code it replaces checked `fn is None`.\n- A callable object that evaluates as false, such as one with `__len__` returning 0 or `__bool__` returning `False`, is now treated as if there were no function.\n- `before_log`, `after_log` and `before_sleep_log` then print `<unknown>` or the retrying object's `name` instead of the callable's name.\n- **Fix:** use `if self.fn is not None:`.\n\n**3. `tenacity/__init__.py:279`: `str()` on a retrying object no longer says anything useful**\n- There was no `__str__` before, so `str(r)`, `f\"{r}\"` and `\"%s\" % r` gave the full repr with the stop, wait and retry settings.\n- They now give just `<unknown>` for every unnamed object, so existing log or debug output loses that detail.\n- **Fix:** have `get_fn_name()` read the name directly and leave `__str__` alone.\n\n**4. `tenacity/__init__.py:629` and `:646`: the `retry()` overloads don't include `name`**\n- `@retry(name=\"x\")` works at runtime because the arguments are forwarded, but type checkers will reject it with a \"no matching overload\" error.\n- The name also has no effect on the log output there, because `get_fn_name()` always prefers the wrapped function.\n- **Fix:** add `name` to both overloads, or document that it only applies to context manager use.\n\n**5. `tests/test_after.py:43`, `:61` and `:81`: the tests no longer check the logged name**\n- The expected string is now built with `retry_state.get_fn_name()`, the same method `after_log` uses, so a wrong name would still pass.\n- This already hides a change. `make_retry_state()` passes `retry_object=None`, so the logged name went from `<unknown>` to `None`, and the tests accept it.\n- **Fix:** assert a literal expected name, and give the helper a real `Retrying` object.\n\nThe branch also adds a public parameter and a public method (`get_fn_name()`) with no release note in `releasenotes/notes/` and no mention in the \"Retrying code block\" section of `doc/source/index.rst`."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "A callable object that evaluates as false (one defining `__len__` that returns 0, or `__bool__` that returns `False`) is treated as if there were no function.",
+          "review": "I found five problems, none of which is a crash in ordinary use. I got these from reading the code; I didn't run the tests or a type checker, because the command that included a Python check was denied.\n\n**Behaviour**\n\n1. **`tenacity/__init__.py:279`: `str()` of a retrying object loses its detail.**\n   - Before this change there was no `__str__`, so `str(retrying)` or `f\"{retry_state.retry_object}\"` fell back to `__repr__`, showing the class, stop, wait and retry settings.\n   - It now returns `<unknown>` for any object without a name, and only the bare name otherwise.\n   - This silently degrades existing logs and error messages that format the object.\n   - To fix it, remove `__str__` and have `get_fn_name()` use `self.retry_object._name`, falling back to `\"<unknown>\"`.\n\n2. **`tenacity/__init__.py:560`: `if self.fn:` should be `if self.fn is not None:`.**\n   - A callable object that evaluates as false (one defining `__len__` that returns 0, or `__bool__` that returns `False`) is treated as if there were no function.\n   - The before, after and before-sleep logs then print `<unknown>`, or the retrying object's `name`, instead of identifying the callable.\n   - The code this replaces checked `is None`, so this is a regression.\n\n**Typing**\n\n3. **`tenacity/__init__.py:628-659`: `name` is missing from both keyword overloads of `retry()`.**\n   - `@retry(name=\"x\")` works at runtime because of `**dkw`, but type checkers should reject it with \"no matching overload\".\n   - If you add it, note that a decorated function's own name always takes priority, so `name` has no effect on the logs there.\n\n**Tests and release notes**\n\n4. **`tests/test_after.py:43`, `:61`, `:81`: the expected log message is now built with the code under test.**\n   - These assertions call `retry_state.get_fn_name()` to build the expected string.\n   - If that method returned the wrong name, both sides would be wrong in the same way and the tests would still pass.\n   - Use `_utils.get_callback_name(retry_state.fn)` or a literal string instead.\n\n5. **`releasenotes/notes/`: there is no release note for the new `name` parameter.** The repo keeps these with `reno`, and this change adds public API (`name`, `get_fn_name()`) and changes what `str()` returns.\n\n`AsyncRetrying` passes `name` through correctly, and `TornadoRetrying` receives it through `**kwargs`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "A callable object whose `__bool__` or `__len__` returns false would now be treated as missing and would be reported by its `str(retry_object)` fallback instead of its name.",
+          "review": "I reviewed `git diff main...HEAD` (7 files, +95/−34) by reading the code. I could not run the test suite, ruff or mypy, because the Bash tool was denied in this session. Nothing below is verified by execution.\n\n**1. Behaviour change: the fallback is `\"None\"`, not `\"<unknown>\"` (important)**\n- File: `tenacity/__init__.py`, lines 560–562 (`RetryCallState.get_fn_name`).\n- What goes wrong: when `fn` is falsy, the method returns `str(self.retry_object)`. It does not check whether `retry_object` is `None`. `RetryCallState(None, None, (), {})` is how the tests build states (`tests/test_tenacity.py:75`), so `get_fn_name()` returns `\"None\"`. The original `before_log`/`after_log`/`before_sleep_log` code returned `\"<unknown>\"` in that case. The docstring still promises `\"<unknown>\"`.\n- Fix: `if self.retry_object is not None: return str(self.retry_object)`, then fall through to `\"<unknown>\"`.\n\n**2. Tests in `test_after.py` no longer check the expected string (important)**\n- File: `tests/test_after.py`, lines 43, 61 and 81.\n- What goes wrong: the expected value is now `retry_state.get_fn_name()`, the same function the log code calls. The assertion compares the implementation with itself. The bug in item 1 passes these tests. The old tests asserted a literal `\"<unknown>\"` fallback, and that assertion is gone.\n- Fix: restore explicit expected values, for example `\"<unknown>\"` for a state with no function and no retry object, and the qualified name for a decorated function.\n\n**3. `if self.fn:` is a truthiness check (nit)**\n- File: `tenacity/__init__.py`, line 560.\n- What goes wrong: the original code checked `fn is None`. A callable object whose `__bool__` or `__len__` returns false would now be treated as missing and would be reported by its `str(retry_object)` fallback instead of its name. Use `if self.fn is not None:`.\n\n**4. `__str__` changes public behaviour without a release note (nit)**\n- File: `tenacity/__init__.py`, lines 278–279.\n- What goes wrong: `str(Retrying())` used to return the default `<... object at 0x...>` form. It now returns `\"<unknown>\"`. That is probably intended, but it is a user-visible change. The repo keeps reno notes in `releasenotes/notes/`, and this branch adds none for the new `name` parameter or the `__str__` change.\n\n**Checked and found fine:** `retry_object` is always set by `__call__` in the sync, async and tornado paths, and `TornadoRetrying` forwards `name` through `**kwargs`. The `_utils` imports in `after.py`, `before.py` and `before_sleep.py` are still used. The test imports (`contextlib`, `logging`, `RetryCallState`) are present. The `__repr__` tests use endswith checks, so the added `name=` field does not break them.\n\nIf you want, I can apply fixes 1 and 2 and add a release note, once Bash is available to run `pytest`, `ruff` and `mypy`."
+        }
+      ]
+    }
+  ],
+  "reviewers": [
+    {
+      "name": "claude:opus",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-haiku-5-5",
+        "claude-opus-5-6"
+      ],
+      "caught": 5,
+      "planted": 6,
+      "cleanFindings": 18,
+      "cleanReviews": 5,
+      "costUsd": 3.48724599,
+      "errors": []
+    },
+    {
+      "name": "claude:sonnet",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-sonnet-5-6"
+      ],
+      "caught": 4,
+      "planted": 6,
+      "cleanFindings": 18,
+      "cleanReviews": 5,
+      "costUsd": 1.8316396999999998,
+      "errors": []
+    },
+    {
+      "name": "claude:haiku",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "caught": 5,
+      "planted": 6,
+      "cleanFindings": 22,
+      "cleanReviews": 5,
+      "costUsd": 0.07695666,
+      "errors": []
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "planted": 6,
+    "caught": 5,
+    "missed": 1,
+    "score": 83
+  }
+}

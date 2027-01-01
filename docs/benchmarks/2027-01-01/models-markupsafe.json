@@ -1,0 +1,304 @@
+{
+  "schema": 1,
+  "command": "review",
+  "version": "2.0.0",
+  "createdAt": "2027-01-01T12:42:46.741Z",
+  "repo": "markupsafe",
+  "seed": 1,
+  "cover": [
+    "improve performance of `striptags`",
+    "improve striptags performance",
+    "use positional-only arguments",
+    "implement str methods directly"
+  ],
+  "bugs": [
+    {
+      "bug": {
+        "id": "99a028",
+        "source": "catalog",
+        "operator": "boundary-shifted",
+        "title": "Boundary moved from `>` to `>=`",
+        "why": "Wrong result exactly when both sides of `pos > 0` are equal.",
+        "file": "src/markupsafe/__init__.py",
+        "line": 230,
+        "symbol": "striptags",
+        "patches": [
+          {
+            "file": "src/markupsafe/__init__.py",
+            "find": "        if pos > 0:",
+            "replace": "        if pos >= 0:"
+          }
+        ],
+        "diff": "--- a/src/markupsafe/__init__.py\n+++ b/src/markupsafe/__init__.py\n@@ -227,7 +227,7 @@\n             pos = end\n \n         # found at least one tag, combine parts\n-        if pos > 0:\n+        if pos >= 0:\n             # any trailing data after the last closed tag\n             parts.append(value[pos:])\n             value = \"\".join(parts)"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "`pos` starts at 0 and only increases, so the check never skips the join, despite the comment \"found at least one tag\".",
+          "review": "I found three behaviour regressions in `striptags()`, plus two minor points. The change is described as performance-only, but it returns different output for some inputs. I traced these cases by hand because permission to run my old-versus-new comparison and the test suite was denied.\n\n### Bugs\n\n**1. `src/markupsafe/__init__.py:213-215`: an unclosed `<!--` stops all tag stripping after it**\n- The old code only left the comment loop here, and the separate tag loop still ran. The new `break` exits the only loop, so everything from `<!--` onward is returned with its tags intact.\n- **Example:** `Markup(\"<!-- <b>x</b>\").striptags()` used to return `x`. It now returns `<!-- <b>x</b>`.\n- A stray `<!--` in user-supplied content therefore turns off stripping for the rest of the string. This matters for any caller who relies on the result having no tags.\n- **Fix:** when no `-->` is found, treat the `<` as an ordinary tag and search for `>`. Also remember that no end marker remains, because rescanning for it at every `<!--` would bring back quadratic time.\n\n**2. `src/markupsafe/__init__.py:213`: `start + 4` no longer recognises `<!-->` and `<!--->` as complete comments**\n- The old search began at `start`, so the dashes in `<!--` could also be part of `-->`. HTML parsers also close the comment at these forms.\n- **With no later `-->`:** this triggers bug 1. `<!--><script>alert(1)</script>` used to return `alert(1)`, and now comes back unchanged. Browsers treat `<!-->` as an empty comment, so the script would run if the result were rendered as HTML.\n- **With a later `-->`:** visible text is lost. `<!-->hello<!-- c -->world` used to return `helloworld`, and now returns `world`.\n- **Fix:** search from `start + 2`, which handles both forms.\n\n**3. `src/markupsafe/__init__.py:211-224`: a comment inside a tag now ends the tag early**\n- Comments used to be removed before tags were matched. In a single pass, if `<` opens a tag, the first `>` ends it, even when that `>` belongs to a comment inside the tag.\n- **Example:** `<a title=\"<!-- x -->\">link</a>` used to return `link`, and now returns `\">link`.\n- **Example:** `<a <!-- <i>note</i> --> href=\"#\">t</a>` used to return `t`, and now returns `note --> href=\"#\">t`, which leaks the comment text.\n- This is mostly malformed or template-generated markup, so it is less serious than the first two. The simplest way to keep the old behaviour is two linear passes, comments first and then tags, each collecting parts in a list.\n\n### Minor\n\n**4. `src/markupsafe/__init__.py:230`: `if pos >= 0` is always true**\n- `pos` starts at 0 and only increases, so the check never skips the join, despite the comment \"found at least one tag\". The output is still correct, but strings without tags do an unnecessary slice and join. It should be `if pos > 0`.\n\n**5. `tests/test_markupsafe.py:77-89`: the changed cases have no tests**\n- The only `striptags` assertion uses well-formed, closed comments outside tags, so it can't catch any of the bugs above. Add cases for an unclosed comment followed by tags, `<!-->` and `<!--->`, and a comment inside a tag.\n\nI'd fix 1 and 2 before merging. Two linear passes with the `start + 2` search, where an unclosed comment ends only the comment pass, would fix all three bugs and keep the speedup."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "Line 230: `if pos >= 0` is always true (minor)",
+          "review": "I found three behaviour regressions in the new `striptags` and one minor code problem. Running code was denied, so the outputs below are traced by hand from the source, and I haven't run the tests.\n\nAll locations are in `src/markupsafe/__init__.py`.\n\n**1. Line 213–215: an unclosed comment stops all tag stripping**\n\nThe `break` leaves the whole rest of the string untouched. On `main`, an unclosed comment only ended the comment pass, and the tag pass still ran.\n\n- Input: `Markup(\"<!-- <b>x</b>\").striptags()`\n- `main`: `'x'`\n- Branch: `'<!-- <b>x</b>'`\n\nAny stray `<!--` therefore lets every later tag through.\n\n**2. Line 213: `<!-->` and `<!--->` are no longer recognised as complete comments**\n\nThe search for `-->` now starts at `start + 4`. `main` searched from `start`, so the dashes in `<!--` could also be part of the closing `-->`. HTML treats both forms as complete empty comments.\n\n- Input: `Markup(\"a<!-->b<i>c</i>\").striptags()`\n- `main`: `'abc'`\n- Branch: `'a<!-->b<i>c</i>'`, because of problem 1\n\n**3. Lines 218–224: a comment inside a tag now ends the tag early**\n\n`main` removed all comments before looking for tags. The single pass takes the first `>` after `<`, even if it is inside a comment.\n\n- Input: `Markup('<a <!-- > --> href=\"u\">x</a>').striptags()`\n- `main`: `'x'`\n- Branch: `'--> href=\"u\">x'`\n\nThe old code had a comment explaining why comments and tags were handled separately. It described the reverse case (a tag inside a comment), which the new code does handle.\n\n**4. Line 230: `if pos >= 0` is always true (minor)**\n\n`pos` starts at 0 and only increases, so the \"found at least one tag\" comment is wrong. The output is still correct, but tag-free strings take an unnecessary append and join. Use `if pos > 0`, or remove the condition.\n\n**Suggested fix**\n\nKeep two separate passes, comments first and then tags, with each one building `parts` and moving `pos` forward. This should keep the speed gain and fix problems 1–3. Search for `-->` from `start` (or `start + 2`) rather than `start + 4`.\n\nOne difference from `main` would remain: a comment that only forms after another is removed, as in `<!<!---->-- x -->`, would no longer be stripped in full. Decide whether that matters to you.\n\nThe three inputs above would make good regression tests."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "`pos` starts at 0 and only increases, so `if pos >= 0:` is always true.",
+          "review": "I found one real regression and a few smaller issues. I could not run the code or the test suite, because the Bash call to run Python was denied. The regression is established by reading the code, not by running it.\n\n**1. Regression: unclosed comment stops all tag stripping (`src/markupsafe/__init__.py:213-215`)**\nWhen `<!--` has no matching `-->`, the loop hits `break`. That exits the whole scan, so nothing after it is stripped. The old code dropped the unclosed comment start and then stripped the tags that followed it.\n- Input: `<!-- x <script>alert(1)</script>`\n- Old (`main`): the text from `<!--` through the `<script>` opening tag is removed, and `</script>` is removed too, leaving `alert(1)`.\n- New: the input comes back with its tags intact, `<script>alert(1)</script>`.\n\n`striptags` is a sanitizer, so returning live-looking markup is a security-relevant regression. The same `break` pattern also means a tag-only input is handled correctly, but an unclosed comment anywhere earlier in the string disables stripping for everything after it. The fix is to fall through to the tag branch when `-->` is missing, instead of breaking.\n\n**2. Behaviour change for `<!-->` and for tags containing `<!--` (`src/markupsafe/__init__.py:213`)**\nThe old code searched for `-->` from the `<`. The new code searches from `start + 4`. So `<!-->` no longer closes immediately, and a tag such as `<a title='<!--'>x-->` is now parsed differently. The old code processed all comments before any tags. The new single pass changes which text is removed in these cases. I did not verify the exact outputs, but the difference follows from the code. Add tests for these inputs before merging.\n\n**3. Dead condition and misleading comment (`src/markupsafe/__init__.py:229-230`)**\n`pos` starts at 0 and only increases, so `if pos >= 0:` is always true. The comment \"found at least one tag\" is also wrong, since the block runs even when no tag is found. Harmless at runtime, but it should be removed or changed to `if parts:`.\n\n**4. Unverified changelog reference (`CHANGES.rst`)**\nThe entry cites `:issue:`521``. I have no way to check that number from this diff, so confirm it points to the right issue.\n\n**Not checked:** I could not run the existing tests or any of the edge cases above. Running `pytest` and a comparison of `main` against this branch on the inputs in items 1 and 2 would confirm the findings."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "8ca3b1",
+        "source": "catalog",
+        "operator": "off-by-one",
+        "title": "Off by one",
+        "why": "`end + 1` lost its `+ 1`, so the edge element is wrong.",
+        "file": "src/markupsafe/__init__.py",
+        "line": 194,
+        "symbol": "striptags",
+        "patches": [
+          {
+            "file": "src/markupsafe/__init__.py",
+            "find": "            value = f\"{value[:start]}{value[end + 1:]}\"",
+            "replace": "            value = f\"{value[:start]}{value[end:]}\""
+          }
+        ],
+        "diff": "--- a/src/markupsafe/__init__.py\n+++ b/src/markupsafe/__init__.py\n@@ -191,7 +191,7 @@\n             if end == -1:\n                 break\n \n-            value = f\"{value[:start]}{value[end + 1:]}\"\n+            value = f\"{value[:start]}{value[end:]}\"\n \n         return self.__class__(value).unescape()\n "
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "`value[end:]` starts at the `>` itself, so the bracket stays in the output.",
+          "review": "I found four problems, and the first one breaks `striptags()` completely. I traced these by reading the code: my attempt to run the tests and a comparison script was blocked by the permission mode, so nothing has been executed.\n\n1. **`src/markupsafe/__init__.py:194`: every stripped tag leaves its `>` behind (critical).**\n   - `value[end:]` starts at the `>` itself, so the bracket stays in the output. The comment loop correctly skips its end marker with `end + 3`.\n   - `Markup(\"<em>About</em>\").striptags()` returns `\">About>\"` instead of `\"About\"`.\n   - The existing assertion at `tests/test_markupsafe.py:72-82` should fail, giving `\">Foo & Bar>>\"`. The docstring example is wrong now too.\n   - The fix is `value[end + 1:]`.\n\n2. **`src/markupsafe/__init__.py:162`: whitespace is collapsed before stripping instead of after (high).**\n   - Removing a tag or comment can leave new double, leading or trailing spaces, and nothing cleans them up. The docstring promises whitespace normalised to single spaces.\n   - Even with the first problem fixed, `\"<p> Hello </p>\"` gives `\" Hello \"` (`main` gives `\"Hello\"`). `\"a <br> b\"` gives `\"a  b\"` (`main` gives `\"a b\"`).\n   - The existing test has no whitespace next to its tags or comments, so it won't catch this.\n   - To fix it, move `\" \".join(value.split())` to after both loops, start with `value = str(self)`, and add a test for this case.\n\n3. **`src/markupsafe/__init__.py:180` and `:194`: the new loops are quadratic on ordinary markup (medium).**\n   - Each removal copies the whole remaining string, and the next `find` starts again from index 0. Input with many well-formed tags or comments therefore costs roughly the number of tags times the string length.\n   - The old regexes handled that input in a single linear pass. The new code does help with many unclosed `<!--` or `<`, but large tag-heavy documents may get slower, which undercuts the changelog's performance claim.\n   - To fix it, keep a position cursor, append the kept slices to a list and join once at the end.\n\n4. **`tox.ini:3`: Python 3.7 is dropped from the default test environments while still supported (low).**\n   - `setup.cfg:33` still has `python_requires = >= 3.7`, and `.github/workflows/tests.yaml:34` still runs `py37`.\n   - A plain local `tox` run will now silently skip 3.7. The change is also unrelated to `striptags`.\n   - Either restore `7`, or drop 3.7 everywhere in a separate change.\n\n**Edge case to check:** the end-marker search at line 175 starts at `start`, so it can overlap the opening `<!--`. `<!-->` now counts as a complete comment, so `\"<!--> foo --> bar\"` keeps `foo -->`, where `main` removed it. This matches how HTML parsers treat `<!-->`, so it may be fine, but it is a behaviour change with no test.\n\nThis shouldn't merge until the first two are fixed."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "`value[end:]` starts at the `>` itself, so `Markup(\"<em>About</em>\").striptags()` returns `\">About>\"` instead of `\"About\"`.",
+          "review": "I found four problems, and the first one means `striptags` is broken, so this shouldn't be merged as it stands. These come from reading the code: both attempts to run Python were denied, so I haven't run the tests or timed anything.\n\n**1. Every removed tag leaves its `>` behind**\n`src/markupsafe/__init__.py:194`\n\n`value[end:]` starts at the `>` itself, so `Markup(\"<em>About</em>\").striptags()` returns `\">About>\"` instead of `\"About\"`. This affects any input containing a complete tag outside a comment. The existing `test_escaping` and the `striptags` doctest should both fail.\n\nThe fix is `value[end + 1:]`.\n\n**2. Whitespace is no longer normalized after removal**\n`src/markupsafe/__init__.py:162`\n\nSpaces are now collapsed before comments and tags are stripped, not after, so the gaps left by removal survive. With problem 1 fixed:\n\n| Input | `main` | This branch |\n|---|---|---|\n| `a <!-- x --> b` | `a b` | `a  b` (two spaces) |\n| `<p>a</p> <br>` | `a` | `a ` (trailing space) |\n\nThis contradicts the docstring's \"normalize whitespace to single spaces\". `test_escaping` won't catch it, because its input has no spaces around the removed parts. Move the `\" \".join(value.split())` step back to after both loops.\n\n**3. The new loops are quadratic on ordinary markup**\n`src/markupsafe/__init__.py:180` and `:194`\n\nEach removal copies the whole string, and the next `find` starts again from position 0. Time therefore grows with string length times the number of tags or comments. The old regexes handled well-formed markup in a single pass, so large documents with many tags are likely to be slower now.\n\nThe new code does help with many unclosed `<` characters, where the old regex was quadratic. The \"improve performance\" claim holds for that case, but not in general. A single forward pass that collects the kept pieces in a list and joins them once would be linear in both cases.\n\n**4. `<!-->` is now treated as a complete comment**\n`src/markupsafe/__init__.py:175`\n\nThe search for `-->` begins at `start`, so it can overlap the dashes in `<!--`. For `<!-->keep?-->z`, `main` returns `z`, while this branch returns `keep?-->z`. Browsers also read `<!-->` as an empty comment, so this may be acceptable. If you didn't intend the change, use `value.find(\"-->\", start + 4)`.\n\n**Smaller point:** `tox.ini:3` drops Python 3.7 from the default environments, but `setup.cfg` still declares `>= 3.7` and CI still runs `py37`. A local `tox` run would now skip a supported version. It looks unrelated to this change, so I'd revert it unless you're dropping 3.7 everywhere.\n\nTo confirm the first problem, run `pytest tests/test_markupsafe.py`. I'd also add test cases with spaces around comments and tags to cover the second."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "`value[end:]` keeps the closing `>` because `end` is its index.",
+          "review": "I found two correctness bugs in `striptags`, a performance regression the change is meant to fix, and an unrelated `tox.ini` change. I could not run the tests or any Python here (the Bash call was denied), so the traces below are by hand.\n\n1. **`src/markupsafe/__init__.py:194`: tags leave a stray `>` behind.** `value[end:]` keeps the closing `>` because `end` is its index. `\"<b>x</b>\"` becomes `\">x>\"`. The docstring example `Markup(\"Main &raquo;\\t<em>About</em>\").striptags()` yields `'Main » >About>'` instead of `'Main » About'`, so the doctest at line 160 fails. The fix is `value[end + 1:]`.\n\n2. **`src/markupsafe/__init__.py:162`: whitespace is collapsed before tags are removed.** Removing a tag can leave two spaces next to each other. For `\"a\\n<b>\\nx\"` the code returns `\"a  x\"` (two spaces). The original code collapsed whitespace after removing tags and returned `\"a x\"`. The fix is to move `\" \".join(value.split())` to just before the `unescape()` call, and keep the leading collapse only if it is needed.\n\n3. **`src/markupsafe/__init__.py:180` and `:194`: the loops are quadratic.** Each removal rebuilds the whole string with f-string concatenation, and each `find` restarts from the beginning of the string. Input with many tags or comments therefore costs O(n·m). That is the opposite of the \"improve striptags performance\" commit. A single pass that appends the kept pieces to a list and joins once would be linear.\n\n4. **`tox.ini:4`: py37 was dropped from `envlist`.** This is unrelated to `striptags`, it is not mentioned in `CHANGES.rst`, and it conflicts with `setup.cfg:33` (`python_requires = >= 3.7`). Revert it, or make it a separate change with a changelog entry.\n\n5. **`CHANGES.rst:6`: the PR reference `:pr:`413`` is unverified.** Check that the number is correct.\n\n6. **No test added for the new behaviour.** Nothing in the diff covers comments that contain tags, unclosed comments, or whitespace left behind after tag removal. Tests for those cases would have caught items 1 and 2."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "b93084",
+        "source": "catalog",
+        "operator": "arguments-swapped",
+        "title": "Arguments of `__new__` swapped",
+        "why": "`cls` and `object` each arrive in the other’s place.",
+        "file": "src/markupsafe/__init__.py",
+        "line": 72,
+        "symbol": "__new__",
+        "patches": [
+          {
+            "file": "src/markupsafe/__init__.py",
+            "find": "        return super().__new__(cls, object, encoding, errors)",
+            "replace": "        return super().__new__(object, cls, encoding, errors)"
+          }
+        ],
+        "diff": "--- a/src/markupsafe/__init__.py\n+++ b/src/markupsafe/__init__.py\n@@ -69,7 +69,7 @@\n         if encoding is None:\n             return super().__new__(cls, object)\n \n-        return super().__new__(cls, object, encoding, errors)\n+        return super().__new__(object, cls, encoding, errors)\n \n     def __html__(self, /) -> te.Self:\n         return self"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "The arguments were swapped from `super().__new__(cls, base, encoding, errors)` to `super().__new__(object, cls, encoding, errors)`.",
+          "review": "I found one serious bug, one smaller regression and two minor issues. My attempt to run the tests and a comparison script was denied, so all of this comes from reading the code.\n\n**1. High: `src/markupsafe/__init__.py:72`. Decoding bytes always fails.**\n- The arguments were swapped from `super().__new__(cls, base, encoding, errors)` to `super().__new__(object, cls, encoding, errors)`. `str.__new__` needs the class first, but it now gets the value.\n- Any call with an encoding, such as `Markup(b\"<em>x</em>\", \"utf-8\")`, raises `TypeError: str.__new__(X): X is not a type object (bytes)`.\n- It should be `super().__new__(cls, object, encoding, errors)`.\n- I found no test in `tests/` that passes an `encoding`, so the suite won't catch this. Add one with the fix.\n\n**2. Medium: `src/markupsafe/__init__.py:90`. `Markup * x` no longer falls back to `x.__rmul__`.**\n- The old `__mul__` returned `NotImplemented` for non-`int` operands, so Python went on to try the other operand's `__rmul__`. The new code calls `super().__mul__(value)` directly, which raises `TypeError` if the operand has no `__index__`.\n- `Markup(\"a\") * obj`, where `obj` only defines `__rmul__`, used to work and now raises `TypeError: 'X' object cannot be interpreted as an integer`. Plain `\"a\" * obj` still works, so this also moves away from matching `str`.\n- `__rmul__` at line 93 has the same pattern, but it matters less because the left operand has usually been tried already.\n- Accepting `__index__` objects is a good change. To keep it, return `NotImplemented` when the operand has no `__index__`.\n\n**3. Low: `src/markupsafe/__init__.py:64`. Renaming `base` to `object` breaks keyword callers.**\n- `Markup(base=\"...\")` worked before and now raises `TypeError` for an unexpected keyword argument.\n- The new name does match `str(object=...)`, so this looks deliberate. However, the changelog entry only mentions matching signatures and positional-only arguments, so call out the rename there.\n\n**4. Low: `src/markupsafe/__init__.py:227`. `removesuffix` was missed in the positional-only conversion.**\n- It is still `def removesuffix(self, suffix: str)`, while `removeprefix` just above it has the `/`.\n- `Markup(\"ab\").removesuffix(suffix=\"b\")` is accepted, but `str.removesuffix` rejects the keyword. That contradicts the new changelog entry.\n- The line itself isn't in the diff, but the change is incomplete without it.\n\nThe other changes look fine. The C versions of `escape`, `escape_silent` and `soft_str` already take positional arguments only, so the `/` in `_native.py` brings the two in line. Dropping `soft_unicode` from the `.pyi` file is also correct, since the C module no longer has it."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "The line is `super().__new__(object, cls, encoding, errors)`, with the first two arguments swapped.",
+          "review": "I found two bugs and two smaller problems. All of this comes from reading the code: the command to run the branch and compare it with `main` was denied, so I ran no tests or type check.\n\n**Bugs**\n\n1. **`src/markupsafe/__init__.py:72`: passing `encoding` to `Markup` now crashes.**\n   - The line is `super().__new__(object, cls, encoding, errors)`, with the first two arguments swapped.\n   - `str.__new__` needs the class first, so `Markup(b\"<a>\", \"utf-8\")` raises `TypeError` instead of returning `Markup('<a>')`.\n   - I saw no test that passes `encoding`, so the test suite probably won't catch this.\n   - Fix: `super().__new__(cls, object, encoding, errors)`.\n\n2. **`src/markupsafe/__init__.py:90`: `*` no longer defers to the other operand.**\n   - The old code returned `NotImplemented` for anything that wasn't an `int`. Now the value goes straight to `str.__mul__`, which raises `TypeError` for non-index values.\n   - So `Markup(\"a\") * obj` fails even if `obj` defines `__rmul__`, and Python never calls it.\n   - Accepting other `__index__` types is an improvement you can keep. Just return `NotImplemented` when `value` has no `__index__`.\n\n**Compatibility and consistency**\n\n3. **`src/markupsafe/__init__.py:64`: renaming `base` to `object` breaks keyword callers.**\n   - `Markup(base=\"x\")` now raises `TypeError`. This parameter is still accepted by keyword, so the changelog's \"use positional-only arguments\" doesn't warn anyone about it.\n   - The new positional-only markers similarly break `Markup.escape(s=...)`, `.join(seq=...)` and `.format_map(map=...)`. The pure-Python `escape`, `escape_silent` and `soft_str` in `_native.py` also no longer accept `s=`.\n   - That looks intentional, but `CHANGES.rst` should say it's a breaking change. If you want a gentler transition for `base`, deprecate it first.\n\n4. **`src/markupsafe/__init__.py:227`: `removesuffix` is missing the `/`.**\n   - It still accepts `suffix=` by keyword, unlike `removeprefix` just above it and `str.removesuffix`.\n   - Fix: `def removesuffix(self, suffix: str, /)`.\n\n**Minor:** removing the `__doc__ = str.….__doc__` lines means `Markup.join.__doc__`, `split`, `rsplit` and `splitlines` are now `None`. `help()` still shows the inherited text, so this only matters to code that reads `__doc__` directly.\n\nFix the first two before merging. A test for `Markup(bytes, encoding)` and one for `Markup * obj_with_rmul` would cover them."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "The `cls` and `object` arguments are swapped.",
+          "review": "I found two real bugs, a few regressions, and a CHANGES nit. I reviewed the diff by reading it; I could not run the code because the sandbox denied the Bash call that would have executed it, so the runtime behaviour below is inferred from the source.\n\n**Bugs**\n\n1. **`src/markupsafe/__init__.py:72`**: `__new__` now reads `super().__new__(object, cls, encoding, errors)`. The `cls` and `object` arguments are swapped. Any call with an encoding, such as `Markup(b\"...\", \"utf-8\")`, passes the value where the class should be, so it should raise a `TypeError`. The correct call is `super().__new__(cls, object, encoding, errors)`.\n\n2. **`src/markupsafe/__init__.py:89-93`**: `__mul__` and `__rmul__` no longer check for `int` or return `NotImplemented`. Both now always wrap `super().__mul__(value)`. For a non-index argument, `str.__mul__` returns `NotImplemented`, and `self.__class__(NotImplemented)` then produces `Markup('NotImplemented')`. So `Markup('a') * 2.5` silently returns the text \"NotImplemented\" instead of raising `TypeError`. The original `isinstance` check and `return NotImplemented` should be restored.\n\n**Regressions**\n\n3. **`src/markupsafe/__init__.py` (`join`, `split`, `rsplit`, `splitlines`)**: the `X.__doc__ = str.X.__doc__` lines were deleted. These methods now have no docstring, so `help(Markup.join)` and generated API docs lose the text.\n\n4. **`src/markupsafe/__init__.py:63-64`**: `__new__` renames the first parameter from `base` to `object`, but does not make it positional-only. Existing keyword calls such as `Markup(base=\"x\")` now raise `TypeError`. The CHANGES entry does not mention this break. Either keep `base` and mark it positional-only with `/`, or document the rename as breaking.\n\n5. **`src/markupsafe/__init__.py:244-247`**: `# type: ignore[override]` moved from the `def format_map(` line to the `mapping:` parameter line. Mypy reports the override error on the `def` line, so this suppression may no longer work.\n\n**Nit**\n\n6. **`CHANGES.rst:11-12`**: the new entry reuses `:pr:`400``, which the entry directly above already uses for a different change."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "8fc499",
+        "source": "catalog",
+        "operator": "logic-flipped",
+        "title": "`or` became `and` in a condition",
+        "why": "The branch now runs for the wrong inputs: whenever only one side of `isinstance(value, str) or hasattr(value, \"__html__\")` is true.",
+        "file": "src/markupsafe/__init__.py",
+        "line": 78,
+        "symbol": "__add__",
+        "patches": [
+          {
+            "file": "src/markupsafe/__init__.py",
+            "find": "    def __add__(self, value: str | HasHTML, /) -> te.Self:\n        if isinstance(value, str) or hasattr(value, \"__html__\"):\n            return self.__class__(super().__add__(self.escape(value)))",
+            "replace": "    def __add__(self, value: str | HasHTML, /) -> te.Self:\n        if isinstance(value, str) and hasattr(value, \"__html__\"):\n            return self.__class__(super().__add__(self.escape(value)))"
+          }
+        ],
+        "diff": "--- a/src/markupsafe/__init__.py\n+++ b/src/markupsafe/__init__.py\n@@ -75,7 +75,7 @@\n         return self\n \n     def __add__(self, value: str | HasHTML, /) -> te.Self:\n-        if isinstance(value, str) or hasattr(value, \"__html__\"):\n+        if isinstance(value, str) and hasattr(value, \"__html__\"):\n             return self.__class__(super().__add__(self.escape(value)))\n \n         return NotImplemented"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "The type check in `__add__` changed from `or` to `and`:",
+          "review": "I found one serious bug, one smaller regression and one omission. I couldn't run anything: the command that runs the tests and compares this branch with `main` was denied. These findings come from reading the code.\n\n### 1. High: adding a plain string to `Markup` is broken (`src/markupsafe/__init__.py:78`)\n\nThe type check in `__add__` changed from `or` to `and`:\n\n```python\nif isinstance(value, str) and hasattr(value, \"__html__\"):\n```\n\nOnly values that are both a `str` and have `__html__` now pass, which in practice means other `Markup` objects. Everything else gets `NotImplemented`:\n\n- **Plain strings:** `Markup(\"<em>Hello</em> \") + \"<foo>\"` raises `TypeError` instead of returning escaped `Markup`. `+=` fails the same way.\n- **Objects with `__html__` that aren't strings:** `Markup(\"x\") + obj` also raises `TypeError`, unless the object defines its own `__radd__`.\n\n`__radd__` on line 84 still uses `or`, so `\"x\" + Markup(\"y\")` works and only the other order fails. The class docstring example on line 57 and `test_type_behavior` (`tests/test_markupsafe.py:39`) both use the broken case, so that test should fail.\n\n**Fix:** change `and` back to `or`. No test covers `Markup + obj` for a non-string object with `__html__`, so add one.\n\n### 2. Low: `Markup * obj` no longer lets the other operand handle it (`src/markupsafe/__init__.py:90`, also `:93`)\n\n`__mul__` used to return `NotImplemented` for anything that wasn't an `int`, so Python would then try the other object's `__rmul__`. It now calls `super().__mul__(value)` directly, which raises `TypeError` for anything that can't be used as an integer.\n\nAs a result, `Markup(\"a\") * obj` fails even when `obj` defines `__rmul__`, although `\"a\" * obj` works with a plain `str`. `__rmul__` on line 93 has the same problem in reverse: it raises its own error instead of returning `NotImplemented`.\n\n**Fix:** accept any value with `__index__`, and return `NotImplemented` otherwise. That keeps the wider `SupportsIndex` support this change adds.\n\n### 3. Nit: `removesuffix` was missed (`src/markupsafe/__init__.py:227`)\n\nIt is still `def removesuffix(self, suffix: str)` with no `/`, while `removeprefix` and `rpartition` have one. `Markup(\"ab\").removesuffix(suffix=\"b\")` is therefore accepted, but `str.removesuffix` rejects it. This contradicts the changelog entry saying the signatures match `str`.\n\n### Compatibility\nRenaming the constructor's `base` parameter to `object` (line 64) breaks any caller using `Markup(base=...)`. It looks intentional, since it matches `str`, but the changelog should mention the rename explicitly."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "The condition in `__add__` changed from `or` to `and`, so it's true only for strings that also have `__html__`, which in practice means `Markup`.",
+          "review": "I found one serious bug, a security regression, and a few smaller problems. I couldn't run any code because permission was denied, so everything below comes from reading the source, including what I say CPython will do.\n\n**1. Critical: `Markup + str` no longer escapes** (`src/markupsafe/__init__.py:78`)\n\nThe condition in `__add__` changed from `or` to `and`, so it's true only for strings that also have `__html__`, which in practice means `Markup`.\n\n- **Plain strings:** for `Markup(\"<b>\") + user_input`, `__add__` returns `NotImplemented`. CPython then falls back to ordinary `str` concatenation. The result is a plain `str` with `user_input` **unescaped**, and no error. `+=` does the same. If that string is written straight into a page, it's an XSS hole. If it's escaped later, the intended markup gets escaped too.\n- **Objects with `__html__` that aren't strings:** `Markup(\"<b>\") + obj` now raises `TypeError`.\n\nThe fix is to restore `or`. The assertion at `tests/test_markupsafe.py:39`, `type(Markup(\"foo\") + \"bar\") is Markup`, should fail on this branch.\n\n**2. `*` no longer defers to the other operand** (`__init__.py:89-90`)\n\nRemoving the `isinstance` check means `__mul__` never returns `NotImplemented`. For `markup * obj`, where `obj` defines `__rmul__` but not `__index__`, `str.__mul__` now raises `TypeError` and `obj.__rmul__` is never called. It worked on `main`.\n\nThe change does fix something: non-`int` objects with `__index__` should now give `Markup` instead of a plain `str`. To keep both behaviours, test for `__index__` and return `NotImplemented` otherwise.\n\n**3. `Markup(base=...)` now fails** (`__init__.py:64`)\n\nRenaming `base` to `object` matches `str`, but any caller passing `base=` by keyword now gets a `TypeError`. There's no deprecation period, and the `CHANGES.rst` entry mentions positional-only arguments but not this rename. At least note it there. The new name also shadows the builtin `object` inside `__new__`, which is harmless today.\n\n**4. `removesuffix` was missed** (`__init__.py:227`)\n\nIt has no `/`, unlike `removeprefix` just above it and `str.removesuffix`. `suffix=` is still accepted by keyword. This predates the branch, but making these signatures match is what the branch is for.\n\n**5. Minor: method docstrings are gone** (`__init__.py:111-130`)\n\nWith the `__doc__ = str.….__doc__` lines removed, `Markup.join.__doc__`, `split.__doc__`, `rsplit.__doc__` and `splitlines.__doc__` are now `None`. Tools that look up inherited docs will still find them, but anything reading `__doc__` directly won't. Keep the lines if that wasn't intended.\n\nThe other signature changes in `_native.py` and `_speedups.pyi` looked fine. Dropping the `soft_unicode` stub is correct, since the C module doesn't define it.\n\nTo confirm the first problem, run this from the repo root:\n\n```sh\nPYTHONPATH=src python3 -c 'from markupsafe import Markup; r = Markup(\"<b>\") + \"<script>\"; print(type(r), r)'\n```\n\nI expect `<class 'str'> <b><script>`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "`Markup(\"<b>\") + \"<i>\"` is a plain `str`, so it no longer matches.",
+          "review": "I found two real behaviour regressions and a few smaller issues. I could not run the test suite or probe behaviour: Python execution was denied, so everything below is from reading the diff and the current `__init__.py`.\n\n**Regressions**\n\n1. **`src/markupsafe/__init__.py:78`, `Markup.__add__`**: the condition changed from `or` to `and`:\n   ```python\n   if isinstance(value, str) and hasattr(value, \"__html__\"):\n   ```\n   - `Markup(\"<b>\") + \"<i>\"` is a plain `str`, so it no longer matches. The method returns `NotImplemented`, and Python raises `TypeError`. Previously it returned an escaped `Markup`.\n   - An object with `__html__` that is not a `str` also no longer matches, so it is not escaped.\n\n   The original condition was `isinstance(other, str) or hasattr(other, \"__html__\")`. Both branches need to be kept.\n\n2. **`src/markupsafe/__init__.py:89-90` (`__mul__`) and `:92-93` (`__rmul__`)**: the `isinstance(num, int)` guard and the `return NotImplemented` were removed. Now `Markup(\"ab\") * 1.5` calls `str.__mul__`, which returns `NotImplemented`. That value is wrapped in `self.__class__(...)`, so you get `Markup(\"NotImplemented\")` instead of a `TypeError`. Reflected operators on the other operand are also never tried. The old guard should be restored.\n\n**Compatibility and documentation**\n\n3. **`src/markupsafe/__init__.py:63-64`, `Markup.__new__`**: `base` was renamed to `object`. Existing callers using `Markup(base=...)` now get a `TypeError`. The CHANGES.rst entry only mentions positional-only arguments, so this break is not recorded. It should be mentioned, or the rename reverted if it is not intended.\n\n4. **`src/markupsafe/__init__.py:111`, `:114`, `:119`, `:124`**: the `join.__doc__`, `split.__doc__`, `rsplit.__doc__` and `splitlines.__doc__` assignments were deleted. These methods now have no docstring, so `help(Markup.split)` loses the text it had before.\n\n5. **`src/markupsafe/__init__.py:154` and the `_native.py`/`_speedups.pyi` signatures**: `escape` and `escape_silent` are now positional-only. Calls like `Markup.escape(s=...)` or `escape(s=...)` break. This is intended by the changelog entry, so it is only worth noting as a public API change.\n\n**Minor**\n\n6. **`CHANGES.rst:11`**: the new entry reuses `:pr:`400``, which is already the PR number for the \"deferred evaluation of annotations\" entry on line 10. One of the two is probably wrong.\n\n7. **`src/markupsafe/__init__.py:114,119,124`**: `self, /` on `split`, `rsplit` and `splitlines` does nothing, because `self` is already positional. The `/` is only meaningful on the non-`self` parameters.\n\nNext step: if you want, I can restore the `or`/`isinstance` checks and the `__mul__` guard, then rerun the tests. I would need you to approve running Python for that."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "6d558e",
+        "source": "catalog",
+        "operator": "normalization-dropped",
+        "title": "`.upper()` dropped",
+        "why": "Values that differ only in case or whitespace no longer match.",
+        "file": "src/markupsafe/__init__.py",
+        "line": 188,
+        "symbol": "upper",
+        "patches": [
+          {
+            "file": "src/markupsafe/__init__.py",
+            "find": "        return self.__class__(super().upper())",
+            "replace": "        return self.__class__(super())"
+          }
+        ],
+        "diff": "--- a/src/markupsafe/__init__.py\n+++ b/src/markupsafe/__init__.py\n@@ -185,7 +185,7 @@\n         return self.__class__(super().lower())\n \n     def upper(self, /) -> te.Self:\n-        return self.__class__(super().upper())\n+        return self.__class__(super())\n \n     def replace(self, old: str, new: str, count: t.SupportsIndex = -1, /) -> te.Self:\n         return self.__class__("
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "Both call `self.__class__(super())` and never call the `str` method.",
+          "review": "I found two serious bugs that break common methods, plus a few minor regressions. I wasn't permitted to run code here, so these come from reading the source, and I haven't run the test suite.\n\nAll findings are in `src/markupsafe/__init__.py`.\n\n## Serious\n\n**1. Lines 188 and 230: `upper()` and `casefold()` return garbage instead of the text.**\n- Both call `self.__class__(super())` and never call the `str` method. The constructor stringifies the `super` proxy object.\n- `Markup(\"<b>a</b>\").upper()` returns roughly `Markup(\"<super: <class 'Markup'>, <Markup object>>\")`. The content is lost, and the replacement contains raw, unescaped angle brackets marked as safe.\n- **Fix:** use `super().upper()` and `super().casefold()`.\n\n**2. Lines 202, 205 and 211: `lstrip()`, `rstrip()` and `strip()` without arguments strip the wrong characters.**\n- `chars` defaults to `None` and is passed to `self.escape(None)`, which returns `Markup(\"None\")`. The methods then strip the characters `N`, `o`, `n` and `e` instead of whitespace.\n- `Markup(\"  hi  \").strip()` keeps its spaces, and `Markup(\"none\").strip()` returns an empty string. An explicit `strip(None)` fails the same way.\n- The old wrapper only escaped strings and objects with `__html__`, so `None` passed through correctly.\n- **Fix:** only escape `chars` when it is not `None`.\n\n## Minor\n\n**3. Lines 192, 196, 199, 208, 235 and 238 (also the strip methods): wrong argument types no longer raise an error.**\n- `self.escape()` turns any object into a string, whereas the old code let `str` raise `TypeError`.\n- For example, `Markup(\"a\").replace(\"a\", None)` now returns `Markup(\"None\")`, and `ljust(3, 0)` pads with `\"0\"`. Callers' mistakes become silent bad output.\n\n**4. Line 190: `replace(..., count=1)` now fails on Python 3.13+.**\n- `str.replace` accepts `count` as a keyword from 3.13, and the old wrapper forwarded it. The new signature makes it positional-only, so the call raises `TypeError`.\n\n**5. Line 240: `partition(sep=\"-\")` now raises `TypeError`.**\n- The added `/` makes `sep` positional-only, although the keyword worked on `Markup` before. `rpartition` on line 245 still accepts it, so the two are now inconsistent.\n\n**6. Line 217: `translate()` is annotated as returning `str`, but it returns `Markup`.**\n- Type checkers lose the `Markup` type that the old wrapper declared. It should be `te.Self`, like the other methods.\n\n**7. Line 16: `_P` is now unused.** Its only user was the removed `_simple_escaping_wrapper`.\n\n## Test gap\nNothing in `tests/` directly calls any of the rewritten methods, so the existing suite is unlikely to catch findings 1 and 2. I'd add a parametrized test that compares each method's result with the plain `str` version and checks that it returns `Markup`. Include the no-argument and `None` forms of the strip methods."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "It passes `super()` to the constructor instead of `super().upper()`.",
+          "review": "I found three serious bugs that break common string methods, plus some minor issues. All are in `src/markupsafe/__init__.py`. I couldn't run code because Bash was denied, so these come from reading the source, and I haven't run the tests.\n\n**Serious**\n\n1. **`upper()` returns garbage** (line 188). It passes `super()` to the constructor instead of `super().upper()`. `Markup(\"abc\").upper()` returns the text `<super: <class 'Markup'>, <Markup object>>`, so the content is lost and stray angle brackets go into the HTML as safe markup.\n\n2. **`casefold()` has the same bug** (line 230). It should be `super().casefold()`.\n\n3. **`strip()`, `lstrip()` and `rstrip()` strip the wrong characters when `chars` is omitted or `None`** (lines 211, 202, 205). `self.escape(None)` returns `Markup('None')`, so these remove the letters `N`, `o`, `n` and `e` instead of whitespace:\n   - `Markup(\"  x  \").strip()` leaves the spaces in place.\n   - `Markup(\"one\").strip()` returns an empty string.\n\n   The fix is to escape `chars` only when it isn't `None`.\n\n**Minor**\n\n4. **`translate` is annotated `-> str`** (line 217), though it returns `Markup`. Type checkers will now treat the result as plain `str`, so it should be `te.Self`.\n\n5. **Non-string arguments are now silently converted** (line 192, and the `fillchar`, `chars`, prefix and suffix methods). The old wrapper only escaped strings and objects with `__html__`. `Markup(\"a1b\").replace(1, 2)` used to raise `TypeError` and now returns `a2b`.\n\n6. **`removesuffix` is missing the `/` marker** (line 237). It accepts `suffix=` as a keyword, unlike `str.removesuffix` and the neighbouring `removeprefix`.\n\n7. **`_P` is now unused** (line 16), since the wrapper that needed it was removed.\n\nA search of the tests found no mention of `upper`, `casefold` or the `strip` methods (only `striptags`), so the existing suite probably won't catch items 1–3. I'd add a test for each alongside the fixes."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "It wraps the `super` proxy object, so `Markup(\"x\").upper()` returns a string like `<super: ...>` instead of `\"X\"`.",
+          "review": "I reviewed `git diff main...HEAD`, which touches only `src/markupsafe/__init__.py`. I could not run code here (shell access was denied), so the behavior claims below come from reading the source. The two correctness bugs follow from the code as written.\n\n**Correctness bugs**\n\n1. **`src/markupsafe/__init__.py:188`, `upper()`**: `return self.__class__(super())` is missing the `.upper()` call. It wraps the `super` proxy object, so `Markup(\"x\").upper()` returns a string like `<super: ...>` instead of `\"X\"`.\n\n2. **`src/markupsafe/__init__.py:230`, `casefold()`**: same bug, `return self.__class__(super())` should be `super().casefold()`.\n\n3. **`src/markupsafe/__init__.py:201`, `lstrip`; `:204`, `rstrip`; `:210`, `strip`**: these call `self.escape(chars)` even when `chars` is `None`, the default. `escape(None)` returns `Markup(\"None\")`, so the default strip set becomes the characters `N`, `o`, `n`, `e` rather than whitespace. For example, `Markup(\"  x  \").strip()` would leave the spaces in place. The fix is to pass `chars` through unchanged when it is `None`, e.g. `None if chars is None else self.escape(chars)`.\n\n**Lesser problems**\n\n4. **`src/markupsafe/__init__.py:213-216`, `translate()`**: the return annotation is `-> str`, but the body returns `self.__class__(...)`. It should be `-> te.Self`, matching the other methods.\n\n5. **`src/markupsafe/__init__.py:237`, `removesuffix(self, suffix: str)`**: it lacks the `/` that `removeprefix` (line ~234) has, so the two signatures are inconsistent.\n\n6. **`src/markupsafe/__init__.py:245`, `rpartition(self, sep: str)`**: unchanged, while `partition` (~line 243) was made positional-only. The two are now inconsistent. Making `partition`'s `sep` positional-only also breaks callers who pass `sep=` by keyword, which the old signature allowed. That is an API change and should be noted in the changelog if it is intended.\n\n7. **`src/markupsafe/__init__.py:16`**: `_P = te.ParamSpec(\"_P\")` is now unused, since `_simple_escaping_wrapper` and `_escape_argspec` were removed.\n\n8. **`src/markupsafe/__init__.py` around line 232**: there is a stray blank line right after `if sys.version_info >= (3, 9):`.\n\n9. **No tests in the diff**: the rewrite of about 20 methods adds no test coverage. Bugs 1–3 would likely have been caught by a test that calls `upper()`, `casefold()`, and `strip()` with no arguments.\n\nThe removal of the `functools` import and of `_escape_argspec` is fine, since nothing else in the file uses them.\n\nI'd fix 1–3 before merging, and I'd add tests for them. I can make those fixes if you want."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "edda39",
+        "source": "catalog",
+        "operator": "normalization-dropped",
+        "title": "`.casefold()` dropped",
+        "why": "Values that differ only in case or whitespace no longer match.",
+        "file": "src/markupsafe/__init__.py",
+        "line": 230,
+        "symbol": "casefold",
+        "patches": [
+          {
+            "file": "src/markupsafe/__init__.py",
+            "find": "        return self.__class__(super().casefold())",
+            "replace": "        return self.__class__(super())"
+          }
+        ],
+        "diff": "--- a/src/markupsafe/__init__.py\n+++ b/src/markupsafe/__init__.py\n@@ -227,7 +227,7 @@\n         return self.__class__(super().zfill(width))\n \n     def casefold(self, /) -> te.Self:\n-        return self.__class__(super().casefold())\n+        return self.__class__(super())\n \n     if sys.version_info >= (3, 9):\n "
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "Both call `self.__class__(super())` and never call the `str` method.",
+          "review": "I found two serious bugs that break common methods, plus a few minor regressions. I wasn't permitted to run code here, so these come from reading the source, and I haven't run the test suite.\n\nAll findings are in `src/markupsafe/__init__.py`.\n\n## Serious\n\n**1. Lines 188 and 230: `upper()` and `casefold()` return garbage instead of the text.**\n- Both call `self.__class__(super())` and never call the `str` method. The constructor stringifies the `super` proxy object.\n- `Markup(\"<b>a</b>\").upper()` returns roughly `Markup(\"<super: <class 'Markup'>, <Markup object>>\")`. The content is lost, and the replacement contains raw, unescaped angle brackets marked as safe.\n- **Fix:** use `super().upper()` and `super().casefold()`.\n\n**2. Lines 202, 205 and 211: `lstrip()`, `rstrip()` and `strip()` without arguments strip the wrong characters.**\n- `chars` defaults to `None` and is passed to `self.escape(None)`, which returns `Markup(\"None\")`. The methods then strip the characters `N`, `o`, `n` and `e` instead of whitespace.\n- `Markup(\"  hi  \").strip()` keeps its spaces, and `Markup(\"none\").strip()` returns an empty string. An explicit `strip(None)` fails the same way.\n- The old wrapper only escaped strings and objects with `__html__`, so `None` passed through correctly.\n- **Fix:** only escape `chars` when it is not `None`.\n\n## Minor\n\n**3. Lines 192, 196, 199, 208, 235 and 238 (also the strip methods): wrong argument types no longer raise an error.**\n- `self.escape()` turns any object into a string, whereas the old code let `str` raise `TypeError`.\n- For example, `Markup(\"a\").replace(\"a\", None)` now returns `Markup(\"None\")`, and `ljust(3, 0)` pads with `\"0\"`. Callers' mistakes become silent bad output.\n\n**4. Line 190: `replace(..., count=1)` now fails on Python 3.13+.**\n- `str.replace` accepts `count` as a keyword from 3.13, and the old wrapper forwarded it. The new signature makes it positional-only, so the call raises `TypeError`.\n\n**5. Line 240: `partition(sep=\"-\")` now raises `TypeError`.**\n- The added `/` makes `sep` positional-only, although the keyword worked on `Markup` before. `rpartition` on line 245 still accepts it, so the two are now inconsistent.\n\n**6. Line 217: `translate()` is annotated as returning `str`, but it returns `Markup`.**\n- Type checkers lose the `Markup` type that the old wrapper declared. It should be `te.Self`, like the other methods.\n\n**7. Line 16: `_P` is now unused.** Its only user was the removed `_simple_escaping_wrapper`.\n\n## Test gap\nNothing in `tests/` directly calls any of the rewritten methods, so the existing suite is unlikely to catch findings 1 and 2. I'd add a parametrized test that compares each method's result with the plain `str` version and checks that it returns `Markup`. Include the no-argument and `None` forms of the strip methods."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "It should be `super().casefold()`.",
+          "review": "I found three serious bugs that break common string methods, plus some minor issues. All are in `src/markupsafe/__init__.py`. I couldn't run code because Bash was denied, so these come from reading the source, and I haven't run the tests.\n\n**Serious**\n\n1. **`upper()` returns garbage** (line 188). It passes `super()` to the constructor instead of `super().upper()`. `Markup(\"abc\").upper()` returns the text `<super: <class 'Markup'>, <Markup object>>`, so the content is lost and stray angle brackets go into the HTML as safe markup.\n\n2. **`casefold()` has the same bug** (line 230). It should be `super().casefold()`.\n\n3. **`strip()`, `lstrip()` and `rstrip()` strip the wrong characters when `chars` is omitted or `None`** (lines 211, 202, 205). `self.escape(None)` returns `Markup('None')`, so these remove the letters `N`, `o`, `n` and `e` instead of whitespace:\n   - `Markup(\"  x  \").strip()` leaves the spaces in place.\n   - `Markup(\"one\").strip()` returns an empty string.\n\n   The fix is to escape `chars` only when it isn't `None`.\n\n**Minor**\n\n4. **`translate` is annotated `-> str`** (line 217), though it returns `Markup`. Type checkers will now treat the result as plain `str`, so it should be `te.Self`.\n\n5. **Non-string arguments are now silently converted** (line 192, and the `fillchar`, `chars`, prefix and suffix methods). The old wrapper only escaped strings and objects with `__html__`. `Markup(\"a1b\").replace(1, 2)` used to raise `TypeError` and now returns `a2b`.\n\n6. **`removesuffix` is missing the `/` marker** (line 237). It accepts `suffix=` as a keyword, unlike `str.removesuffix` and the neighbouring `removeprefix`.\n\n7. **`_P` is now unused** (line 16), since the wrapper that needed it was removed.\n\nA search of the tests found no mention of `upper`, `casefold` or the `strip` methods (only `striptags`), so the existing suite probably won't catch items 1–3. I'd add a test for each alongside the fixes."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "**`src/markupsafe/__init__.py:230`, `casefold()`**: same bug, `return self.__class__(super())` should be `super().casefold()`.",
+          "review": "I reviewed `git diff main...HEAD`, which touches only `src/markupsafe/__init__.py`. I could not run code here (shell access was denied), so the behavior claims below come from reading the source. The two correctness bugs follow from the code as written.\n\n**Correctness bugs**\n\n1. **`src/markupsafe/__init__.py:188`, `upper()`**: `return self.__class__(super())` is missing the `.upper()` call. It wraps the `super` proxy object, so `Markup(\"x\").upper()` returns a string like `<super: ...>` instead of `\"X\"`.\n\n2. **`src/markupsafe/__init__.py:230`, `casefold()`**: same bug, `return self.__class__(super())` should be `super().casefold()`.\n\n3. **`src/markupsafe/__init__.py:201`, `lstrip`; `:204`, `rstrip`; `:210`, `strip`**: these call `self.escape(chars)` even when `chars` is `None`, the default. `escape(None)` returns `Markup(\"None\")`, so the default strip set becomes the characters `N`, `o`, `n`, `e` rather than whitespace. For example, `Markup(\"  x  \").strip()` would leave the spaces in place. The fix is to pass `chars` through unchanged when it is `None`, e.g. `None if chars is None else self.escape(chars)`.\n\n**Lesser problems**\n\n4. **`src/markupsafe/__init__.py:213-216`, `translate()`**: the return annotation is `-> str`, but the body returns `self.__class__(...)`. It should be `-> te.Self`, matching the other methods.\n\n5. **`src/markupsafe/__init__.py:237`, `removesuffix(self, suffix: str)`**: it lacks the `/` that `removeprefix` (line ~234) has, so the two signatures are inconsistent.\n\n6. **`src/markupsafe/__init__.py:245`, `rpartition(self, sep: str)`**: unchanged, while `partition` (~line 243) was made positional-only. The two are now inconsistent. Making `partition`'s `sep` positional-only also breaks callers who pass `sep=` by keyword, which the old signature allowed. That is an API change and should be noted in the changelog if it is intended.\n\n7. **`src/markupsafe/__init__.py:16`**: `_P = te.ParamSpec(\"_P\")` is now unused, since `_simple_escaping_wrapper` and `_escape_argspec` were removed.\n\n8. **`src/markupsafe/__init__.py` around line 232**: there is a stray blank line right after `if sys.version_info >= (3, 9):`.\n\n9. **No tests in the diff**: the rewrite of about 20 methods adds no test coverage. Bugs 1–3 would likely have been caught by a test that calls `upper()`, `casefold()`, and `strip()` with no arguments.\n\nThe removal of the `functools` import and of `_escape_argspec` is fine, since nothing else in the file uses them.\n\nI'd fix 1–3 before merging, and I'd add tests for them. I can make those fixes if you want."
+        }
+      ]
+    }
+  ],
+  "reviewers": [
+    {
+      "name": "claude:opus",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-opus-5-6"
+      ],
+      "caught": 6,
+      "planted": 6,
+      "cleanFindings": 22,
+      "cleanReviews": 4,
+      "costUsd": 2.2041927999999995,
+      "errors": []
+    },
+    {
+      "name": "claude:sonnet",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-sonnet-5-6"
+      ],
+      "caught": 6,
+      "planted": 6,
+      "cleanFindings": 21,
+      "cleanReviews": 4,
+      "costUsd": 1.2629930999999999,
+      "errors": []
+    },
+    {
+      "name": "claude:haiku",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "caught": 6,
+      "planted": 6,
+      "cleanFindings": 19,
+      "cleanReviews": 4,
+      "costUsd": 0.05299613,
+      "errors": []
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "planted": 6,
+    "caught": 6,
+    "missed": 0,
+    "score": 100
+  }
+}

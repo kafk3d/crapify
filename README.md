@@ -1,8 +1,21 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/kafk3d/crapify/main/docs/logo.svg" width="96" alt="A small poop that looks around with big eyes">
+
 # crapify
 
 **Crapify your code, see who notices**
 
-crapify plants realistic bugs in a copy of your repo. Then it shows you which ones your tests and your AI code reviewer let through.
+Plants realistic bugs in a copy of your repo and shows which ones<br>your tests and your AI code reviewer let through
+
+[![npm](https://img.shields.io/npm/v/crapifyme?color=e58b76&label=npm)](https://www.npmjs.com/package/crapifyme)
+[![CI](https://github.com/kafk3d/crapify/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kafk3d/crapify/actions/workflows/ci.yml)
+[![Node](https://img.shields.io/node/v/crapifyme?color=e58b76)](https://nodejs.org)
+[![License: MIT](https://img.shields.io/npm/l/crapifyme?color=e58b76)](https://github.com/kafk3d/crapify/blob/main/LICENSE)
+
+[Website](https://crapify.me) · [Tests](#which-bugs-do-my-tests-miss) · [Reviewers](#which-bugs-does-my-ai-reviewer-miss) · [Agents](#for-coding-agents) · [Benchmarks](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) · [Contributing](https://github.com/kafk3d/crapify/blob/main/CONTRIBUTING.md)
+
+</div>
 
 ```bash
 npx crapifyme
@@ -11,6 +24,18 @@ npx crapifyme
 ![A run on a small Python library: the tests miss 3 of 8 planted bugs](https://raw.githubusercontent.com/kafk3d/crapify/main/docs/demo.svg)
 
 That is a real run on [itsdangerous](https://github.com/pallets/itsdangerous), a small and carefully tested library.
+
+## Why
+
+Green tests say that nothing broke. They do not say that anyone would notice if it did. Coverage does not either: it counts lines that run, not results that somebody checks. So crapify breaks the code and looks who notices.
+
+| | |
+|---|---|
+| 💩 **Realistic bugs** | More than 20 kinds per language, the sort that reads fine in a diff |
+| 🧪 **Tests and reviewers** | Scores your test suite, your type checker, Claude Code, Codex or any other reviewer |
+| 🔒 **Safe** | Works in a throwaway copy and never changes your files |
+| 🆓 **Free and local** | Testing your tests needs no account and no tokens |
+| 🤖 **Made for agents** | A skill, `--json` everywhere, and exit codes that mean something |
 
 It works on JavaScript, TypeScript and Python. It is free, runs on your machine, and never changes your files. You need Node 22.12 or newer and a git repository whose tests pass.
 
@@ -49,7 +74,19 @@ With `--devious`, each bug has to get past your existing tests, and a new test h
 
 Reviews use your own plan or API key. crapify tells you how many it will run and asks first.
 
-In [a first test](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) Claude Code caught all 17 planted bugs in two libraries. Five of them were devious, written for [ufo](https://github.com/unjs/ufo): with each one in place, all 489 of ufo's own tests still passed. Claude also made 63 remarks on the same changes with nothing planted. So with a strong reviewer, watch the noise, and look at your tests first.
+### How good are they?
+
+We gave the same planted bugs from four open source libraries to three Claude models:
+
+| | Bugs caught | Remarks with nothing planted |
+|---|---|---|
+| Opus 5.6 | 17 of 17 | 44 |
+| Sonnet 5.6 | 17 of 17 | 51 |
+| Haiku 5.5 | 17 of 17 | 59 |
+
+Tests do worse. In another run Claude wrote five devious bugs for [ufo](https://github.com/unjs/ufo). With each one in place, all 489 of ufo's own tests still passed. So with a strong reviewer, watch the noise, and look at your tests first.
+
+These are small samples. [The raw data, what was left out and why](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) are all there.
 
 ## For coding agents
 
@@ -80,6 +117,12 @@ crapify copies what git knows, plus new files that are not ignored, into a tempo
 
 Version 1 was a set of cleanup commands (`comments`, `logs`, `imports` and others). They could break code and are gone. Running one in version 2 tells you what to use instead.
 
+## Contributing
+
+The most useful report is a planted bug that [makes no difference](https://github.com/kafk3d/crapify/issues/new?template=harmless-bug.yml). New kinds of bugs are welcome too, and each is a few lines of code: see [CONTRIBUTING.md](https://github.com/kafk3d/crapify/blob/main/CONTRIBUTING.md). Questions go to [Discussions](https://github.com/kafk3d/crapify/discussions).
+
+If crapify found a hole in your tests, a star helps others find it.
+
 ## License
 
-MIT
+[MIT](https://github.com/kafk3d/crapify/blob/main/LICENSE)

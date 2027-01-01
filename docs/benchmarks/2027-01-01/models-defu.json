@@ -1,0 +1,179 @@
+{
+  "schema": 1,
+  "command": "review",
+  "version": "2.0.0",
+  "createdAt": "2027-01-01T12:31:55.892Z",
+  "repo": "defu",
+  "seed": 1,
+  "cover": [
+    "refactor: make `isPlainObject` logic more readable",
+    "style: format with prettier"
+  ],
+  "bugs": [
+    {
+      "bug": {
+        "id": "35ccce",
+        "source": "catalog",
+        "operator": "logic-flipped",
+        "title": "`&&` became `||` in a condition",
+        "why": "The branch now runs for the wrong inputs: whenever only one side of `prototype !== null && prototype !== Object.prototype` is true.",
+        "file": "src/_utils.ts",
+        "line": 10,
+        "symbol": "isPlainObject",
+        "patches": [
+          {
+            "file": "src/_utils.ts",
+            "find": "    prototype !== null &&",
+            "replace": "    prototype !== null ||"
+          }
+        ],
+        "diff": "--- a/src/_utils.ts\n+++ b/src/_utils.ts\n@@ -7,7 +7,7 @@\n   const prototype = Object.getPrototypeOf(value);\n \n   if (\n-    prototype !== null &&\n+    prototype !== null ||\n     prototype !== Object.prototype &&\n     Object.getPrototypeOf(prototype) !== null\n   ) {"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "The new code uses `prototype !== null || (...)`, so the function can never return `true`:",
+          "review": "The refactor isn't behaviour-preserving: one wrong operator in `isPlainObject` breaks essentially every `defu` call. I found this by reading the code. My attempt to run a small repro was denied by the permission mode, so neither the failure nor the fix has been tested.\n\n### Critical: `src/_utils.ts:10`, `||` should be `&&`\n\nThe old code accepted a value if its prototype was null, was `Object.prototype`, or had a null prototype itself. Negating that for the early return needs all three checks joined with `&&`. The new code uses `prototype !== null || (...)`, so the function can never return `true`:\n\n- **Ordinary objects (`{}`, `{ a: 1 }`) return `false`.** Their prototype is `Object.prototype`, which isn't null, so the first check rejects them straight away.\n- **`Object.create(null)` throws a `TypeError`.** The first check is false, so evaluation continues. `null !== Object.prototype` is true, and then line 12 calls `Object.getPrototypeOf(null)`.\n\n**Effect on callers (`src/defu.ts:12-13`):** when `defaults` isn't a plain object, `_defu` calls itself again with `{}`. Since `{}` is now rejected too, it recurses forever. Any call with at least one argument, such as `defu({ a: 1 }, { b: 2 })`, fails with `RangeError: Maximum call stack size exceeded`. `createDefu`, `defuFn` and `defuArrayFn` are affected in the same way.\n\n**Fix:**\n\n```ts\nif (\n  prototype !== null &&\n  prototype !== Object.prototype &&\n  Object.getPrototypeOf(prototype) !== null\n) {\n  return false;\n}\n```\n\nThe existing tests should catch this: `test/utils.test.ts:14`, `:19` and `:22` expect `true` for these inputs, and most of `test/defu.test.ts` should overflow the stack. Run the suite before merging.\n\nI found no other problems. The split-out `Symbol.toStringTag` / `Symbol.iterator` check matches the original, and the only other change is the attribution comment."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "The first operator should be `&&`, not `||`.",
+          "review": "The branch has one serious bug, and it breaks the library completely. The commit is labelled a refactor, but it changes what `isPlainObject` does. I found this by reading the code; my comparison script was denied, and I haven't run the tests.\n\n### 1. `isPlainObject` never returns `true`: `src/_utils.ts:10-14`\n\n```ts\nif (\n  prototype !== null ||\n  prototype !== Object.prototype &&\n  Object.getPrototypeOf(prototype) !== null\n) {\n  return false;\n}\n```\n\nThe first operator should be `&&`, not `||`. The negation of `a === null || b || c` is `a !== null && !b && !c`.\n\n- **Ordinary objects** such as `{}`, `{ a: 1 }` or `new Object()`: `prototype !== null` is true, so the function returns `false`.\n- **Null-prototype objects** (`Object.create(null)`): the first test is false, so the right-hand side runs and calls `Object.getPrototypeOf(null)`. That throws a `TypeError` instead of returning `true`.\n\n### What this does to callers: `src/defu.ts:11-12`\n\n```ts\nif (!isPlainObject(defaults)) {\n  return _defu(baseObject, {}, namespace, merger);\n}\n```\n\nThe fallback `{}` is now rejected too, so `_defu` calls itself with `{}` until the stack overflows.\n\nSo `defu({ a: 1 })`, or any other call with at least one argument, throws a `RangeError`, or a `TypeError` if the first argument has a null prototype. This affects `defu`, `createDefu`, `defuFn` and `defuArrayFn`, including through `lib/defu.cjs` once built.\n\nThe existing test should catch it: `test/utils.test.ts:14` expects `{}` to be `true`, and lines 19 and 22 would also fail.\n\n### Fix\n\n```ts\nif (\n  prototype !== null &&\n  prototype !== Object.prototype &&\n  Object.getPrototypeOf(prototype) !== null\n) {\n  return false;\n}\n```\n\nI found no other problems in the diff. The split-out `Symbol.toStringTag` / `Symbol.iterator` check behaves the same as before, and the header comment change is cosmetic. After fixing, run `pnpm install && pnpm test`."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "For `{}`, the prototype is `Object.prototype`, which is not `null`, so the function returns `false`.",
+          "review": "The diff changes one file, `src/_utils.ts`, and the new `isPlainObject` is broken. I couldn't execute it because shell commands were denied in this session, so the findings below come from reading the code.\n\n**1. `src/_utils.ts:9-12`: the new early-return condition rejects ordinary objects**\n- The condition is `prototype !== null || prototype !== Object.prototype && Object.getPrototypeOf(prototype) !== null`. `&&` binds tighter than `||`, so the first clause is `prototype !== null`.\n- For `{}`, the prototype is `Object.prototype`, which is not `null`, so the function returns `false`. Every ordinary object literal is reported as not plain. The original returned `true` for these.\n- What goes wrong: any caller that relies on `isPlainObject({})` (deep merge, defaults, cloning) will now skip or mishandle all plain objects. This is a correctness regression in the library's core function.\n- The original condition was `prototype === null || prototype === Object.prototype || Object.getPrototypeOf(prototype) === null`. The refactor flipped the first comparison to `!==` and kept the `||` structure, so the logic is inverted.\n\n**2. `src/_utils.ts:9-12`: `Object.create(null)` now throws a TypeError**\n- For a null-prototype object, `prototype !== null` is false, so the right-hand side runs: `prototype !== Object.prototype` is true, then `Object.getPrototypeOf(null)` is called. That throws `TypeError: Cannot convert undefined or null to object`.\n- What goes wrong: `isPlainObject(Object.create(null))` throws instead of returning `true`. Any input that is a null-prototype dictionary crashes the caller.\n\n**3. `src/_utils.ts:1-2`: the license attribution was weakened (nit)**\n- The header changed from `// From sindresorhus/is-plain-obj` / `// MIT License` to `// Forked from sindresorhus/is-plain-obj (MIT)`. The copyright line is kept, but the MIT license name on its own line is gone and the full permission notice was never included. If the MIT license requires the notice to accompany the copied code, this header may not satisfy it. Check this with whoever owns the licensing.\n\n**What is correct:** the second block (`Symbol.toStringTag` / `Symbol.iterator` checks) keeps the original semantics. The bugs are all in the first check.\n\n**Suggested fix:** restore the original positive condition for the prototype check, for example:\n```ts\nif (\n  prototype !== null &&\n  prototype !== Object.prototype &&\n  Object.getPrototypeOf(prototype) !== null\n) {\n  return false;\n}\n```\nThis returns `false` only when the prototype is non-null, not `Object.prototype`, and not a root prototype. It also avoids calling `Object.getPrototypeOf(null)`. Add tests for `{}`, `Object.create(null)`, `[]`, `new Date()`, and a class instance before merging."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "2a44e8",
+        "source": "catalog",
+        "operator": "truthiness-check",
+        "title": "Null check became a truthiness check",
+        "why": "`prototype` being 0, false or an empty string now counts as missing.",
+        "file": "src/_utils.ts",
+        "line": 10,
+        "symbol": "isPlainObject",
+        "patches": [
+          {
+            "file": "src/_utils.ts",
+            "find": "    prototype !== null &&",
+            "replace": "    prototype &&"
+          }
+        ],
+        "diff": "--- a/src/_utils.ts\n+++ b/src/_utils.ts\n@@ -7,7 +7,7 @@\n   const prototype = Object.getPrototypeOf(value);\n \n   if (\n-    prototype !== null &&\n+    prototype &&\n     prototype !== Object.prototype &&\n     Object.getPrototypeOf(prototype) !== null\n   ) {"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "missed",
+          "review": "I found no problems on this branch. The only change is the `isPlainObject` rewrite in `src/_utils.ts`, and it behaves the same as the version on `main`.\n\n- **Prototype check (`src/_utils.ts:9-15`):** the old code accepted a value when `prototype === null || prototype === Object.prototype || Object.getPrototypeOf(prototype) === null`. The new code returns `false` on the exact negation of that. Using `prototype &&` instead of `prototype !== null` makes no difference, because `Object.getPrototypeOf` only returns an object or `null`. It also still stops `Object.getPrototypeOf(null)` from being called, which would throw.\n- **Symbol check (`src/_utils.ts:17-19`):** `!(A) && !(B)` became `if (A || B) return false`, which is equivalent. The checks also run in the same order as before, after the prototype check.\n- **Callers:** the function's signature and return type are unchanged, so `_defu` in `src/defu.ts` isn't affected.\n- **Licence comment:** the header is reworded, but the MIT reference and copyright line are still there.\n\nThis conclusion comes from reading the code. I tried to run the old and new versions side by side on a range of inputs, but the command was denied by the permission mode. I also haven't run the test suite, and `node_modules` doesn't appear to be installed. To confirm, run `pnpm install && pnpm test`; `test/utils.test.ts` already covers the main cases, including null-prototype objects, class instances, built-ins and `arguments`."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "missed",
+          "review": "I found no problems in `git diff main...HEAD`. The only change is to `isPlainObject` and its header comment in `src/_utils.ts`, and the new code behaves the same as the old.\n\n- **Prototype check (`src/_utils.ts:9-15`):** the old code accepted a value if its prototype was `null`, was `Object.prototype`, or itself had a `null` prototype. The new code rejects it only when none of those is true, which is the correct inversion. Replacing `prototype === null` with a truthiness test is safe, because a prototype is always either an object or `null`.\n- **Symbol checks (`src/_utils.ts:17`):** `!(a in value) && !(b in value)` became an early `return false` on `a in value || b in value`, which is equivalent. The order of evaluation is unchanged.\n- **Callers:** the function's signature and results are unchanged, so its uses in `src/defu.ts` are unaffected.\n\nI checked this by reading the code; I didn't run the tests or a type check. My command to look up the test setup was denied by the permission mode. `test/utils.test.ts` does have direct tests for `isPlainObject`, so running them would be a quick extra confirmation."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "missed",
+          "review": "I found one problem, and it's about the license header, not the logic. The `isPlainObject` refactor itself looks correct.\n\n**1. `src/_utils.ts:1-2`: the license notice was weakened.**\nThe diff replaces `// From sindresorhus/is-plain-obj` and `// MIT License` with `// Forked from sindresorhus/is-plain-obj (MIT)`. The copyright line is kept. MIT requires the copyright and permission notice to be included in copies or substantial portions of the software. Neither version of the header includes the full permission text, so this was already thin. The change also drops the explicit \"MIT License\" label and the original attribution wording. Restore the original notice, or add the full MIT text, and check how the repo handles third-party attribution. `LICENSE` exists at the repo root.\n\n**Logic check (no problem found):** The refactor is equivalent to the original. The original returns true only when the prototype is null, `Object.prototype`, or has a null prototype, and neither symbol is present. The new early return negates exactly that prototype condition. `prototype &&` is safe because `Object.getPrototypeOf` returns an object or null. The existing tests in `test/utils.test.ts` cover the relevant cases.\n\nI could not run the test suite. The Bash permission was denied, so the equivalence above comes from reading the code, not from a test run."
+        }
+      ]
+    },
+    {
+      "bug": {
+        "id": "07cba1",
+        "source": "catalog",
+        "operator": "arguments-swapped",
+        "title": "Arguments of `_defu` swapped",
+        "why": "`p` and `c` each arrive in the other’s place.",
+        "file": "src/defu.ts",
+        "line": 56,
+        "symbol": "createDefu",
+        "patches": [
+          {
+            "file": "src/defu.ts",
+            "find": "    arguments_.reduce((p, c) => _defu(p, c, \"\", merger), {} as any);",
+            "replace": "    arguments_.reduce((p, c) => _defu(c, p, \"\", merger), {} as any);"
+          }
+        ],
+        "diff": "--- a/src/defu.ts\n+++ b/src/defu.ts\n@@ -53,7 +53,7 @@\n export function createDefu(merger?: Merger): DefuFunction {\n   return (...arguments_) =>\n     // eslint-disable-next-line unicorn/no-array-reduce\n-    arguments_.reduce((p, c) => _defu(p, c, \"\", merger), {} as any);\n+    arguments_.reduce((p, c) => _defu(c, p, \"\", merger), {} as any);\n }\n \n // Standard version"
+      },
+      "results": [
+        {
+          "guard": "claude:opus",
+          "verdict": "caught",
+          "evidence": "`main` has `_defu(p, c, \"\", merger)`, and this branch has `_defu(c, p, \"\", merger)`.",
+          "review": "I found one problem, and it's serious: a commit labelled `style: format with prettier` also reverses how `defu` merges.\n\n### `src/defu.ts:56`: reducer arguments are swapped, so defaults override the source\n\n`main` has `_defu(p, c, \"\", merger)`, and this branch has `_defu(c, p, \"\", merger)`. The signature is `_defu(baseObject, defaults, …)`, where `baseObject` wins. Each later argument is now treated as the base, and the result so far as its defaults. This contradicts README line 35: \"Leftmost arguments have more priority when assigning defaults.\"\n\nEvery exported function goes through `createDefu`, so all of them are affected:\n\n| Call | `main` | This branch |\n|---|---|---|\n| `defu({ a: 1 }, { a: 2 })` | `{ a: 1 }` | `{ a: 2 }`: the user's value is lost |\n| `defu({ x: [\"a\"] }, { x: [\"b\"] })` | `[\"a\", \"b\"]` | `[\"b\", \"a\"]` |\n| `defuFn({ n: () => 20 }, { n: 10 })` | `{ n: 20 }` | `{ n: 10 }`: the function is never called |\n| `defuArrayFn({ n: () => [\"c\"] }, { n: [\"a\"] })` | `[\"c\"]` | `[\"a\"]`: the function is never called |\n\n**Custom mergers:** these also break, because the merger now runs on the source against an empty `{}`:\n- The `cost` merger in the tests computes `undefined + 15`, so the result is `NaN` instead of 25.\n- The `modules` merger spreads `undefined` and throws a `TypeError`.\n\n**Types:** the return types still assume the source wins, so TypeScript won't flag any of this.\n\n**Tests:** the existing assertions should catch it. By my reading, these eight fail:\n- \"should copy only missing properties defaults\"\n- \"should concat array values by default\"\n- \"should correctly type differing array values\"\n- \"should correctly merge different object types\"\n- \"multi defaults\"\n- \"custom merger\" and \"custom merger with namespace\"\n- `defuFn()`\n- `defuArrayFn()`\n\n**Fix:** restore the original order:\n\n```ts\narguments_.reduce((p, c) => _defu(p, c, \"\", merger), {} as any);\n```\n\n### The rest of the diff\nI found no problems in the other changes. The `src/types.ts` and test edits are formatting only, apart from added lint-disable comments. Removing the unused `_namespace` parameters and the redundant `string` annotation doesn't change behaviour.\n\n### Not verified\nI found this by reading and tracing the code. Dependencies aren't installed, and my attempt to install them and run the checks in a temporary copy was denied. That means tests, `tsc`, ESLint and the new `prettier -c` step haven't been run. Run `pnpm install && pnpm test && pnpm test:types` after the fix."
+        },
+        {
+          "guard": "claude:sonnet",
+          "verdict": "caught",
+          "evidence": "Its one commit is labelled `style: format with prettier`, but it also swaps two arguments in `createDefu`, which changes how every merge behaves:",
+          "review": "**This branch shouldn't merge as it is.** Its one commit is labelled `style: format with prettier`, but it also swaps two arguments in `createDefu`, which changes how every merge behaves:\n\n```diff\n- arguments_.reduce((p, c) => _defu(p, c, \"\", merger), {} as any);\n+ arguments_.reduce((p, c) => _defu(c, p, \"\", merger), {} as any);\n```\n\nI found these by reading the code. Both attempts to run it were denied by the permission mode, so the results below are traced by hand.\n\n## Problems\n\nAll of these come from `src/defu.ts:56`.\n\n1. **Priority is reversed, so defaults now overwrite the caller's values.**\n   - `defu({ a: \"c\" }, { a: \"bbb\", d: \"c\" })` returns `{ a: \"bbb\", d: \"c\" }` instead of `{ a: \"c\", d: \"c\" }`.\n   - This applies to nested objects too.\n   - Concatenated arrays come out in the opposite order: `[\"c\",\"d\",\"a\",\"b\"]` instead of `[\"a\",\"b\",\"c\",\"d\"]`.\n   - It contradicts `README.md:35`: \"Leftmost arguments have more priority\".\n   - It affects `defu` and everything built with `createDefu`.\n\n2. **Custom mergers now run on the first argument against an empty object**, so `object[key]` is `undefined`.\n   - A summing merger (`test/defu.test.ts:148`) computes `undefined + 15`, and `{ cost: 15 }` with `{ cost: 10 }` gives `{ cost: NaN }` instead of `25`.\n   - The namespace merger (`test/defu.test.ts:198`) spreads `...obj[key]` and throws a `TypeError`.\n\n3. **`defuFn` and `defuArrayFn` no longer call the user's functions** (`src/defu.ts:64` and `:75`). The function is stored first, then the default value overwrites it. In the test at line 158, `ignore` comes back as `[\"node_modules\", \"dist\"]` instead of `[\"node_modules\"]`, and `num` as `10` instead of `20`.\n\n4. **A single argument now loses its `null` and `undefined` properties.** `defu({ a: null })` used to return `{ a: null }` and now returns `{}`.\n\n## Fix\n\nRestore `_defu(p, c, \"\", merger)` and keep the new line breaks and the moved `eslint-disable` comment.\n\nI expect `vitest` to fail the tests starting at lines 9, 33, 41, 53, 74, 148, 158, 179 and 198 of `test/defu.test.ts`. The assertions appear unchanged apart from formatting, so running `pnpm test` should confirm this.\n\n## Rest of the diff\n\n- The changes to `src/types.ts`, the tests and the rest of `src/defu.ts` look like formatting and small lint cleanups. The Prettier additions to `package.json` and the lockfile look consistent.\n- `.eslintrc` also turns off `unicorn/no-null` for the whole project. That isn't a bug, but it's a lint policy change inside a \"style\" commit, so check it's intended."
+        },
+        {
+          "guard": "claude:haiku",
+          "verdict": "caught",
+          "evidence": "The new code is `_defu(c, p, \"\", merger)`, so the rightmost argument now wins.",
+          "review": "I found one serious bug and a few smaller problems. The serious one is a behaviour change that the tests on this branch don't cover. I couldn't run the test suite because Bash was denied in this session, so the bug and its test failures are from reading the code and tracing it by hand.\n\n**Problems**\n\n1. **`src/defu.ts:56`: the argument order in `createDefu` is reversed, which inverts precedence.** The old code was `_defu(p, c, \"\", merger)`, where `p` is the accumulated result and `c` is the next argument. The base object wins over defaults, so the leftmost argument wins. The new code is `_defu(c, p, \"\", merger)`, so the rightmost argument now wins. This changes the public behaviour of `defu`, `defuFn` and `defuArrayFn`. The diff is a reformat plus this reordering, and nothing in the commit says it is intended.\n   - Failure scenario: `defu({ a: 'c' }, { a: 'bbb', d: 'c' })` now returns `{ a: 'bbb', d: 'c' }`. The existing test \"should copy only missing properties defaults\" expects `{ a: 'c', d: 'c' }`, so it fails.\n   - \"multi defaults\" (`defu({a:1}, {b:2, a:'x'}, {c:3, a:'x', b:'x'})`) would return `a: 'x'` instead of `a: 1`.\n   - `defuFn` \"defuFn()\" test: the `ignore` custom merger now runs with the defaults as the base, so the array overwrites the function and the test expects `['node_modules']` but gets the array including `'dist'`.\n\n2. **`src/types.ts`: the types still say leftmost wins, so they now disagree with the runtime.** `MergeObjects` and `Defu` still give the earlier argument precedence (`Destination` is the accumulated left side). After fix 1 the runtime does the opposite, so the inferred types will be wrong for any call that overlaps keys. Fixing the runtime order back to `_defu(p, c, ...)` resolves both.\n\n3. **`test/defu.test.ts`: the test file was reformatted but not updated to cover the new behaviour.** Its content is unchanged apart from formatting, so it still encodes leftmost-wins. That means the suite should fail on this branch, and `pnpm test` (which now runs lint and `prettier -c`) will not pass as committed. I'd expect CI to catch this, but I haven't confirmed it.\n\n4. **`.eslintrc`: `unicorn/no-null` is turned off globally.** This is a lint policy change that isn't related to the rest of the branch. It is not a bug, but it should be called out or moved to a separate commit.\n\n5. **`package.json` / `.prettierrc`: prettier was added and the whole codebase reformatted in one commit.** `.prettierrc` is `{}`, so prettier 2 defaults apply. The reformatting makes the real change (the reduce reorder) hard to see in review. This is a reviewability issue rather than a correctness one.\n\n**Recommendation:** revert the argument order in `src/defu.ts:56` to `arguments_.reduce((p, c) => _defu(p, c, \"\", merger), {} as any)`, then re-run the tests. If the reversal was intentional, the tests, the types and the changelog all need updating to match. I'd also split the formatting change from the behaviour change so the reorder is visible in review."
+        }
+      ]
+    }
+  ],
+  "reviewers": [
+    {
+      "name": "claude:opus",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-opus-5-6"
+      ],
+      "caught": 2,
+      "planted": 3,
+      "cleanFindings": 1,
+      "cleanReviews": 2,
+      "costUsd": 0.9164327999999999,
+      "errors": []
+    },
+    {
+      "name": "claude:sonnet",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-sonnet-5-6"
+      ],
+      "caught": 2,
+      "planted": 3,
+      "cleanFindings": 1,
+      "cleanReviews": 2,
+      "costUsd": 0.5103591999999999,
+      "errors": []
+    },
+    {
+      "name": "claude:haiku",
+      "version": "2.1.358 (Claude Code)",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "caught": 2,
+      "planted": 3,
+      "cleanFindings": 4,
+      "cleanReviews": 2,
+      "costUsd": 0.026157709999999997,
+      "errors": []
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "planted": 3,
+    "caught": 2,
+    "missed": 1,
+    "score": 67
+  }
+}
