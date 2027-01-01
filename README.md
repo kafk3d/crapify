@@ -142,6 +142,18 @@ Tests do worse. In another run Claude wrote five devious bugs for [ufo](https://
 
 These are small samples. [The raw data, what was left out and why](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) are all there.
 
+### Bugs that nobody planted
+
+One of Claude's remarks in that benchmark was about a line we had not touched, and it was right. So we had Claude read the latest changes of more popular libraries, ran every example ourselves on the published releases, and sent fixes:
+
+| | What broke | Fix |
+|---|---|---|
+| tenacity | Custom retry classes crash on every decorated call | [#825](https://github.com/jd/tenacity/pull/825) |
+| marked | Paragraphs after a list run together with a list extension | [#4649](https://github.com/markedjs/marked/pull/4649) |
+| axios | A stalled compressed download reports its error twice | [#11723](https://github.com/axios/axios/pull/11723) |
+
+They were sent on 1 January 2027, and the maintainers have the last word.
+
 ## For coding agents
 
 ```bash
