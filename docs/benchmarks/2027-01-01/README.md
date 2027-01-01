@@ -8,7 +8,7 @@
 
 Made with `npx crapifyme review --with claude --yes --json` and seed 1 (the last one with `--devious`), on Claude Code 2.1.358 with its default settings. The cost is what Claude Code reports at API prices. It leaves out grading.
 
-In the last row Claude also wrote the bugs, for another $0.76. All five got past ufo's own tests, and each has a test that proves it. Three more were thrown out for lack of proof. One of the five lets `%5F%5Fproto__` through a check for `__proto__`.
+In the last row Claude also wrote the bugs, for another $0.76. With each of the five in place all 489 of ufo's own tests pass, which we checked again by hand. Each bug has a test that proves it. Three more were thrown out for lack of proof. One of the five lets `%5F%5Fproto__` through a check for `__proto__`.
 
 The JSON files hold every bug with its diff, and the full review in which Claude reported it.
 
