@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { type GodotSuite, projectOf } from './godot.ts';
 import { langOf } from './parse.ts';
 import type { Testbed } from './testbed.ts';
 
@@ -14,6 +15,10 @@ export interface TestCommand {
 	only?: (tests: string[]) => string;
 	/** Every test, when `command` leaves out those that do not import the file. */
 	whole?: string;
+	/** Each Godot test notes where it gets to, so those that do not get to a bug need no run. */
+	suite?: GodotSuite;
+	/** Gives tests that were red in the marked copy a second try without marks. */
+	again?: string;
 }
 
 const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
@@ -38,11 +43,17 @@ export function testCommands(
 	file: string,
 	files: string[],
 	custom?: string,
-	scope = ''
+	scope = '',
+	godot?: Map<string, GodotSuite | null>
 ): TestCommand[] {
 	if (custom) {
 		const command = custom.replaceAll('{file}', quote(join(bed.dir, file)));
 		return [suite(custom, command, scope)];
+	}
+	if (langOf(file) === 'gdscript') {
+		const project = projectOf(bed.dir, dirname(file));
+		const suite = project !== null && godot?.get(project);
+		return suite ? [suite.testCommand(project)] : [];
 	}
 	return langOf(file) === 'python' ? pythonCommands(bed, file) : nodeCommands(bed, file, files);
 }
@@ -85,7 +96,7 @@ function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): T
 		whole: string
 	) => {
 		const own = files.filter(
-			f => langOf(f) !== 'python' && (cwd === '' || f.startsWith(`${cwd}/`))
+			f => !/^(python|gdscript)$/.test(langOf(f) ?? '') && (cwd === '' || f.startsWith(`${cwd}/`))
 		);
 		const targets = (list: string[]) => list.map(f => quote(join(bed.dir, f))).join(' ');
 		commands.push({

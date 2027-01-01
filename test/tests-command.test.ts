@@ -135,6 +135,54 @@ it('trims', () => expect(coupon(' A ')).toBe('A'));
 		expect(verdicts(r.out)).toEqual({ 'index.js:boundary-shifted': ['caught', undefined] });
 	});
 
+	it('brings submodules along as they are on disk, and says when one is not there', async () => {
+		const inner = makeRepo(['deep', { 'deep.js': 'export const deep = 1;\n' }]);
+		const shared = makeRepo(['lib', { 'limit.js': 'export const limit = 0;\n' }]);
+		const add = (dir: string, from: string, to: string) =>
+			git(dir, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', from, to);
+		add(shared, inner, 'nested');
+		git(shared, 'commit', '-q', '-m', 'nested');
+		const dir = makeRepo([
+			'init',
+			{
+				'package.json': '{"type":"module","scripts":{"test":"node --test"}}',
+				'over.js':
+					'import { limit } from "./lib/limit.js";\nimport { deep } from "./lib/nested/deep.js";\nexport function over(n) {\n  return n > limit * deep;\n}\n',
+				'over.test.js':
+					'import { test } from "node:test";\nimport { ok } from "node:assert";\nimport { over } from "./over.js";\ntest("over", () => ok(over(8) && !over(7)));\n'
+			}
+		]);
+		add(dir, shared, 'lib');
+		git(dir, 'commit', '-q', '-m', 'lib');
+		git(
+			dir,
+			'-c',
+			'protocol.file.allow=always',
+			'submodule',
+			'--quiet',
+			'update',
+			'--init',
+			'--recursive'
+		);
+		// Not committed, and the test needs it.
+		write(dir, { 'lib/limit.js': 'export const limit = 7;\n' });
+		const before = fingerprint(dir);
+		const r = await crapify(dir, ['--json']);
+		expect(r.err).toBe('');
+		const { bugs, notes } = JSON.parse(r.out);
+		expect(bugs.map((b: any) => [b.bug.file, b.results[0].verdict])).toEqual([
+			['over.js', 'caught']
+		]);
+		expect(notes).toEqual([]);
+		expect(fingerprint(dir)).toEqual(before);
+
+		const clone = join(temp(), 'clone');
+		git(dir, 'clone', '-q', dir, clone);
+		const empty = await crapify(clone, ['--json']);
+		expect(empty.code).toBe(2);
+		expect(empty.err).toContain('empty in the copy: lib. Get it with: git submodule update');
+	});
+
 	it('says so when tests are already red, and exits with 2', async () => {
 		const dir = makeRepo([
 			'init',

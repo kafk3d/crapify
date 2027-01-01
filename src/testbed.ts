@@ -1,10 +1,13 @@
 import {
+	constants,
+	copyFileSync,
 	cpSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	readlinkSync,
 	realpathSync,
 	symlinkSync,
 	writeFileSync
@@ -19,6 +22,7 @@ import {
 	relative,
 	sep
 } from 'node:path';
+import { findGodot, imported, isGodot, ownHome, projectOf } from './godot.ts';
 import { applyPatch } from './plant.ts';
 import { run, tempDir, type RunResult } from './proc.ts';
 import type { Repo } from './repo.ts';
@@ -31,6 +35,11 @@ export class Testbed {
 	readonly dir: string;
 	private readonly repo: Repo;
 	private venv: string | null = null;
+	/** The Godot to run, when this is a Godot project. */
+	godot: string | null = null;
+	private home: NodeJS.ProcessEnv = {};
+	/** Submodules that the user has not checked out, so that their folders are empty here too. */
+	readonly missing: string[] = [];
 
 	private constructor(repo: Repo, dir: string) {
 		this.repo = repo;
@@ -43,8 +52,17 @@ export class Testbed {
 	): Promise<Testbed> {
 		const bed = new Testbed(repo, join(tempDir('bed-'), basename(repo.root)));
 		mkdirSync(bed.dir);
-		await repo.checkout(repo.snapshot, bed.dir);
-		const packages = (await repo.files(repo.snapshot))
+		const game = projectOf(repo.root, repo.scope || '.');
+		if (game !== null) await bed.cloneGame(game);
+		else await repo.checkout(repo.snapshot, bed.dir);
+		const submodules = await repo.submodules();
+		for (const [dir, files] of submodules) {
+			if (game && !dir.startsWith(`${game}/`)) continue;
+			if (files) bed.clone(files);
+			else bed.missing.push(dir);
+		}
+		const packages = [...(await repo.files(repo.snapshot)), ...[...submodules.values()].flat()]
+			.filter(f => f !== null)
 			.filter(f => basename(f) === 'package.json')
 			.map(f => dirname(f));
 		for (const dir of new Set(['.', ...packages])) bed.linkModules(dir);
@@ -57,13 +75,67 @@ export class Testbed {
 		for (const path of options.copy ?? []) {
 			const from = join(repo.root, path);
 			if (!existsSync(from)) throw new UserError(`--copy ${path}: no such file in the repository`);
-			cpSync(from, join(bed.dir, path), { recursive: true });
+			cpSync(from, join(bed.dir, path), { recursive: true, mode: constants.COPYFILE_FICLONE });
 		}
+		if (game !== null) await bed.importGame(game);
 		if (options.setup) {
 			const r = await bed.run(options.setup, { timeout: 600_000 });
 			if (r.code !== 0) throw new UserError(`--setup failed:\n${tail(r)}`);
 		}
 		return bed;
+	}
+
+	/** Copies files as they are on disk, without using space where the disk can share it. */
+	private clone(files: string[]): void {
+		const made = new Set<string>();
+		for (const file of files) {
+			const from = join(this.repo.root, file);
+			const to = join(this.dir, file);
+			const stat = lstatSync(from, { throwIfNoEntry: false });
+			if (!stat?.isFile() && !stat?.isSymbolicLink()) continue;
+			if (!made.has(dirname(to))) mkdirSync(dirname(to), { recursive: true });
+			made.add(dirname(to));
+			if (stat.isSymbolicLink()) symlinkSync(readlinkSync(from), to);
+			else copyFileSync(from, to, constants.COPYFILE_FICLONE);
+		}
+	}
+
+	/**
+	 * Games are large, so the files are cloned instead of written again, which takes no time and no
+	 * space on most disks. Code comes from the snapshot, as it may change while this runs.
+	 */
+	private async cloneGame(game: string): Promise<void> {
+		const { root, snapshot } = this.repo;
+		const within = (f: string) => !game || f.startsWith(`${game}/`);
+		const files = (await this.repo.files(snapshot)).filter(within);
+		const ignored = await run(
+			['git', 'ls-files', '-o', '-i', '--exclude-standard', '-z', '--', join(game, 'addons')],
+			{ cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }
+		);
+		this.clone(files.filter(f => !isGodot(f)));
+		// Plugins with compiled parts often stay out of git, and nothing loads without them.
+		this.clone(ignored.stdout.split('\0').filter(Boolean));
+		this.clone(imported(root, game, files));
+		await this.repo.checkout(snapshot, this.dir, files.filter(isGodot));
+	}
+
+	/** Gets the imported pictures and sounds from the user's project, or has Godot make them. */
+	private async importGame(game: string): Promise<void> {
+		this.godot = findGodot(join(this.repo.root, game));
+		this.home = { ...ownHome(), CRAPIFY_GODOT: this.godot };
+		const cache = join(this.repo.root, game, '.godot');
+		if (existsSync(cache)) {
+			cpSync(cache, join(this.dir, game, '.godot'), {
+				recursive: true,
+				mode: constants.COPYFILE_FICLONE,
+				filter: path => !/[\\/]\.godot[\\/]editor$/.test(path)
+			});
+			return;
+		}
+		await this.run(`"$CRAPIFY_GODOT" --headless --path . --import`, {
+			cwd: game,
+			timeout: 900_000
+		});
 	}
 
 	/**
@@ -106,6 +178,7 @@ export class Testbed {
 		const cwd = join(this.dir, options.cwd ?? '');
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
+			...this.home,
 			CI: '1',
 			NO_COLOR: '1',
 			PYTHONDONTWRITEBYTECODE: '1',

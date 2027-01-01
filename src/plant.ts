@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from './diff.ts';
+import { gdscriptOperators } from './operators/gdscript.ts';
 import { jsOperators } from './operators/js.ts';
 import { pythonOperators } from './operators/python.ts';
 import type { Edit } from './operators/types.ts';
-import { enclosingSymbol, langOf, parse, walk } from './parse.ts';
+import { enclosingSymbol, langOf, parse, reparse, walk } from './parse.ts';
 import type { Bug, Patch, Source } from './types.ts';
 
 export function applyEdits(source: string, edits: Edit[]): string {
@@ -84,7 +85,8 @@ export async function candidates(
 	if (!lang) return [];
 	const tree = await parse(source, lang);
 	if (tree.rootNode.hasError) return [];
-	const operators = lang === 'python' ? pythonOperators : jsOperators;
+	const operators =
+		lang === 'python' ? pythonOperators : lang === 'gdscript' ? gdscriptOperators : jsOperators;
 	const found: Bug[] = [];
 	for (const node of walk(tree.rootNode)) {
 		for (const operator of operators) {
@@ -97,7 +99,7 @@ export async function candidates(
 			if (lines && !lines.has(line)) continue;
 			const after = applyEdits(source, planting.edits);
 			if (after === source) continue;
-			const broken = await parse(after, lang);
+			const broken = await reparse(tree, source, planting.edits, lang);
 			const valid = !broken.rootNode.hasError;
 			broken.delete();
 			if (!valid) continue;

@@ -8,6 +8,7 @@
   },
   "files": [
     "dist",
+    "godot",
     "grammars",
     "skills"
   ],
@@ -31,6 +32,8 @@
     "typescript",
     "javascript",
     "python",
+    "godot",
+    "gdscript",
     "cli"
   ],
   "author": "kafked",

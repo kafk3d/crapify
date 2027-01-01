@@ -15,13 +15,19 @@ const NOT_SOURCE = [
 	/_pb2?\.(py|js|ts)$/
 ];
 
-export const isSource = (file: string): boolean =>
-	langOf(file) !== null && !NOT_SOURCE.some(p => p.test(file));
+/** Godot games keep their code in folders like scripts/, which elsewhere hold anything but that. */
+const NOT_GAME = /(^|\/)(addons|tests?|docs)\/|(^|\/)test_[^/]*\.gd$|_test\.gd$|^([^/]+\/)?tools\//;
+
+export const isSource = (file: string): boolean => {
+	const lang = langOf(file);
+	if (lang === 'gdscript') return !NOT_GAME.test(file);
+	return lang !== null && !NOT_SOURCE.some(p => p.test(file));
+};
 
 const TEST = [
 	/(^|\/)(__tests__|tests?|specs?|e2e)\//,
 	/\.(test|spec|e2e)\.[^/]+$/,
-	/(^|\/)(test_[^/]*|[^/]*_test)\.py$/,
+	/(^|\/)(test_[^/]*|[^/]*_test)\.(py|gd)$/,
 	/(^|\/)test\.[cm]?[jt]sx?$/
 ];
 
@@ -131,11 +137,48 @@ export class Repo {
 			.filter(Boolean);
 	}
 
-	/** Writes the files of a commit into an empty folder. */
-	async checkout(commit: string, dir: string): Promise<void> {
+	/**
+	 * Files of all submodules as they are on disk, by folder. For this repository each of them is no
+	 * more than the id of a commit. Null when a submodule has not been checked out.
+	 */
+	async submodules(within = ''): Promise<Map<string, string[] | null>> {
+		const list = async (dir: string, ...args: string[]) => {
+			const r = await run(['git', 'ls-files', '-z', ...args], {
+				cwd: join(this.root, dir),
+				env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+			});
+			return r.stdout.split('\0').filter(Boolean);
+		};
+		const found = new Map<string, string[] | null>();
+		for (const row of await list(within, '-s')) {
+			if (!row.startsWith('160000 ')) continue;
+			const dir = join(within, row.slice(row.indexOf('\t') + 1));
+			if (!existsSync(join(this.root, dir, '.git'))) {
+				found.set(dir, null);
+				continue;
+			}
+			const known = await list(dir, '-c');
+			const fresh = (await list(dir, '-o', '--exclude-standard')).filter(f => !SECRET.test(f));
+			found.set(
+				dir,
+				[...known, ...fresh].map(f => join(dir, f))
+			);
+			for (const [path, files] of await this.submodules(dir)) found.set(path, files);
+		}
+		return found;
+	}
+
+	/** Writes the files of a commit into an empty folder, all of them or only those named. */
+	async checkout(commit: string, dir: string, only?: string[]): Promise<void> {
 		const index = `index-${++this.checkouts}`;
 		await this.git(['read-tree', commit], { index, workTree: dir });
-		await this.git(['checkout-index', '-a', '-f'], { index, workTree: dir });
+		if (only)
+			await this.git(['checkout-index', '-f', '-z', '--stdin'], {
+				index,
+				workTree: dir,
+				input: only.join('\0')
+			});
+		else await this.git(['checkout-index', '-a', '-f'], { index, workTree: dir });
 	}
 
 	/** A patch that turns the snapshot's version of these files into the given text. */
