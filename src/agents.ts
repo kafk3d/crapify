@@ -70,6 +70,7 @@ function claudeArgs(agent: Agent, extra: string[]): string[] {
 }
 
 interface ClaudeOutput {
+	type?: string;
 	result?: string;
 	structured_output?: unknown;
 	total_cost_usd?: number;
@@ -83,11 +84,17 @@ async function claude(
 ): Promise<Answer & { data?: unknown }> {
 	const r = await run(args, { cwd, input, env: plainEnv(), timeout: LIMIT });
 	try {
-		const out = JSON.parse(r.stdout) as ClaudeOutput;
-		const text = out.result ?? '';
+		// One object, or with verbose output a list of events that ends in the result.
+		const parsed = JSON.parse(r.stdout) as ClaudeOutput | ClaudeOutput[];
+		const out = Array.isArray(parsed) ? parsed.findLast(e => e.type === 'result') : parsed;
+		const text = out?.result ?? '';
+		// Silence is not a verdict: a reviewer that said nothing was not tested.
+		const silent = !text.trim() && out?.structured_output === undefined;
 		const error =
-			out.is_error || r.code !== 0 ? firstLine(text || r.stderr) || 'failed' : undefined;
-		return { text, data: out.structured_output, costUsd: out.total_cost_usd ?? null, error };
+			!out || out.is_error || r.code !== 0 || silent
+				? firstLine(text || r.stderr) || 'claude gave no answer'
+				: undefined;
+		return { text, data: out?.structured_output, costUsd: out?.total_cost_usd ?? null, error };
 	} catch {
 		return {
 			text: '',

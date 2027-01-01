@@ -39,6 +39,8 @@ export interface GuardResult {
 	/** For a missed bug: does any test execute the broken line at all? */
 	reached?: boolean;
 	evidence?: string;
+	/** All that an AI reviewer wrote about the change with this bug in it. */
+	review?: string;
 }
 
 export interface BugResult {

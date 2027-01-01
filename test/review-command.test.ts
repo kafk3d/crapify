@@ -185,6 +185,32 @@ describe.concurrent('crapifyme review', () => {
 		expect(report.reviewers[0]).toMatchObject({ planted: 0, errors: ['no credits'] });
 		expect(report.bugs[0].results[0].verdict).toBe('not-run');
 	});
+
+	it('reads the list of events that claude prints in verbose mode', async () => {
+		const dir = makeRepo(['init', shop]);
+		write(dir, { 'src/extra.ts': 'export const f = (a: number) => a < 5;\n' });
+		const verbose = claude.replaceAll(
+			/console\.log\(JSON\.stringify\((\{ result.*\})\)\);/g,
+			"console.log(JSON.stringify([{ type: 'system' }, { type: 'result', ...$1 }]));"
+		);
+		expect(verbose).not.toBe(claude);
+		const bin = fakeBin({ claude: verbose });
+		const r = await crapify(dir, ['review', '--json', '--yes', '--with', 'claude'], { bin });
+		const report = JSON.parse(r.out);
+		expect(report.reviewers[0]).toMatchObject({ cleanFindings: 1, errors: [] });
+		expect(report.bugs[0].results[0]).toMatchObject({ review: '- please add docs' });
+	});
+
+	it('does not take an empty answer for a miss', async () => {
+		const dir = makeRepo(['init', shop]);
+		write(dir, { 'src/extra.ts': 'export const f = (a: number) => a < 5;\n' });
+		const silent = `console.log(process.argv.includes('--version') ? '9.9' : '[{"type":"system"}]')`;
+		const bin = fakeBin({ claude: silent });
+		const r = await crapify(dir, ['review', '--json', '--yes', '--with', 'claude'], { bin });
+		const report = JSON.parse(r.out);
+		expect(report.bugs[0].results[0].verdict).toBe('not-run');
+		expect(report.reviewers[0].errors).toEqual(['claude gave no answer']);
+	});
 });
 
 describe.concurrent('crapifyme review --devious', () => {

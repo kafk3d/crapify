@@ -172,6 +172,7 @@ export async function runReviews(
 		variant => reviewers.map(reviewer => ({ variant, reviewer }))
 	);
 	const grades = new Map<string, Grade>();
+	const texts = new Map<string, string>();
 	const key = (r: Reviewer, v: Variant) =>
 		`${reviewers.indexOf(r)}:${v.bugs.length ? variants.indexOf(v) : `clean${covers.indexOf(v.cover)}`}`;
 	const costs = new Map<Reviewer, number | null>();
@@ -193,6 +194,7 @@ export async function runReviews(
 			? { caught: new Map(), findings: 0, costUsd: 0, error: answer.error }
 			: await grade(judge, answer.text, bugs, clean);
 		grades.set(key(reviewer, variant), result);
+		texts.set(key(reviewer, variant), answer.text.trim());
 		rmSync(join(dir, '..'), { recursive: true, force: true });
 		onProgress(`reviewing (${++done}/${jobs.length})`);
 	});
@@ -204,14 +206,16 @@ export async function runReviews(
 				const clean = grades.get(key(reviewer, { cover: variant.cover, bugs: [] }))!;
 				if (planted.error || clean.error) return { guard: reviewer.name, verdict: 'not-run' };
 				const quote = planted.caught.get(bug.id);
-				if (!quote) return { guard: reviewer.name, verdict: 'missed' };
+				const review = texts.get(key(reviewer, variant));
+				if (!quote) return { guard: reviewer.name, verdict: 'missed', review };
 				if (clean.caught.has(bug.id))
 					return {
 						guard: reviewer.name,
 						verdict: 'missed',
-						evidence: 'says the same about the code without the bug'
+						evidence: 'says the same about the code without the bug',
+						review
 					};
-				return { guard: reviewer.name, verdict: 'caught', evidence: quote };
+				return { guard: reviewer.name, verdict: 'caught', evidence: quote, review };
 			});
 			return { bug, results: verdicts };
 		})

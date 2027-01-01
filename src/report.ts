@@ -173,6 +173,9 @@ export function toDetail(b: BugResult): string {
 		diff,
 		'',
 		...verdicts,
+		...b.results
+			.filter(r => r.review && !isCaught(r))
+			.flatMap(r => ['', pc.bold(`What ${r.guard} wrote`), r.review!]),
 		''
 	].join('\n');
 }
