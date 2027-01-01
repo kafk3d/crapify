@@ -18,6 +18,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: pipx install pytest && echo "$(pipx environment --value PIPX_LOCAL_VENVS)/pytest/bin" >> "$GITHUB_PATH"
       - run: npm run build
       # The version in this pull request tests itself.
       - uses: ./

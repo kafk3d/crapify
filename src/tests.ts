@@ -247,6 +247,7 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			if (verdict === 'caught') result.evidence = evidence(`${r.stdout}\n${r.stderr}`);
 			return result;
 		};
+		const run = ({ command, cwd }: TestCommand) => bed.run(command, { cwd, timeout: suites.limit });
 		const tryTests = ({ command, cwd }: Pick<TestCommand, 'command' | 'cwd'>) =>
 			attempt('tests', command, cwd, suites.limit);
 		const firstCommand = (await suites.firstGreen(bed, bug.file))!;
@@ -262,19 +263,20 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 		}
 		// Only all of them together can say that nobody notices.
 		result ??= await tryTests(firstCommand);
-		if (result.verdict === 'missed' && visitors) result.reached = true;
-		else if (result.verdict === 'missed') {
-			// Nobody was seen there, which raises the question whether the tests load the file.
-			const chosen = await suites.commandFor(bed, bug.file);
+		if (result.verdict === 'missed') {
+			// A visit during the clean run only counts for a command that runs those same tests.
+			const loaded = visitors && firstCommand.command === firstCommand.baseline;
+			const chosen = loaded ? firstCommand : await suites.commandFor(bed, bug.file);
 			// Chosen on another copy, perhaps, so take this copy's version of the same command.
 			const command = suites.commands(bed, bug.file).find(c => c.label === chosen?.label);
 			if (!command) result = { guard: 'tests', verdict: 'not-exercised' };
 			else if (command.label !== firstCommand.label) result = await tryTests(command);
-			const probed = command && result.verdict === 'missed' ? await probe(bed, bug) : null;
-			if (probed) {
-				const { command: text, cwd } = command!;
-				const r = await bed.with(probed, () => bed.run(text, { cwd, timeout: suites.limit }));
-				result.reached = r.code !== 0;
+			if (command && result.verdict === 'missed') {
+				if (loaded || visitors?.length) result.reached = true;
+				else {
+					const probed = await probe(bed, bug);
+					if (probed) result.reached = (await bed.with(probed, () => run(command))).code !== 0;
+				}
 			}
 		}
 		out.push(result);

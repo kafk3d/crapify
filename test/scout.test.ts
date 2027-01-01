@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { candidates } from '../src/plant.ts';
 import { Repo } from '../src/repo.ts';
@@ -7,6 +7,7 @@ import { Testbed } from '../src/testbed.ts';
 import { shop } from './fixtures.ts';
 import { crapify, linkModules, makeRepo } from './helpers.ts';
 
+const hasPytest = spawnSync('python3', ['-m', 'pytest', '--version']).status === 0;
 const { 'package.json': manifest, '.gitignore': gitignore } = shop;
 const project = (files: Record<string, string>) => {
 	const dir = makeRepo(['init', { 'package.json': manifest, '.gitignore': gitignore, ...files }]);
@@ -92,6 +93,66 @@ it('has a border', () => {
 `
 		});
 		expect(await verdicts(dir)).toEqual([['boundary-shifted', 'caught', undefined]]);
+	});
+
+	it('looks further when the narrowed run has no test for the file', async () => {
+		const dir = project({
+			'src/small.js': 'export function small(a) {\n\treturn a < 10;\n}\n',
+			'src/other.js': 'export function other(a) {\n\treturn a > 10;\n}\n',
+			'test/both.test.js': `import { execFileSync } from 'node:child_process';
+import { expect, it } from 'vitest';
+import { other } from '../src/other.js';
+it('has borders', () => {
+	expect(other(10)).toBe(false);
+	const code = 'import("./src/small.js").then(m => console.log(m.small(10)))';
+	expect(execFileSync('node', ['-e', code], { encoding: 'utf8' })).toBe('false\\n');
+});
+`
+		});
+		expect(await verdicts(dir)).toEqual([
+			['boundary-shifted', 'caught', undefined],
+			['boundary-shifted', 'caught', undefined]
+		]);
+	});
+
+	// CI has pytest, so that this never goes unnoticed there.
+	it.skipIf(!process.env['CI'] && !hasPytest)('runs pytest', async () => {
+		const dir = makeRepo([
+			'init',
+			{
+				'pyproject.toml': '[project]\nname = "x"\nversion = "1"\n',
+				'src/limits.py':
+					'def allowed(a, b):\n    return a <= b\n\n\ndef near(a, b):\n    return a < b\n\n\ndef clean(a):\n    return a.strip()\n',
+				'tests/test_limits.py': `import pytest
+from limits import allowed, clean, near
+
+
+@pytest.mark.parametrize("a", [4, 5])
+def test_allowed(a):
+    assert allowed(a, 5)
+
+
+def test_near():
+    assert near(1, 5)
+
+
+def test_clean():
+    assert clean(" a ") == "a"
+`
+			}
+		]);
+		const r = await crapify(dir, ['--json']);
+		expect(r.err).toBe('');
+		const found = JSON.parse(r.out).bugs.map((b: any) => [
+			b.bug.symbol,
+			b.results[0].verdict,
+			b.results[0].reached
+		]);
+		expect(found.sort()).toEqual([
+			['allowed', 'caught', undefined],
+			['clean', 'caught', undefined],
+			['near', 'missed', true]
+		]);
 	});
 
 	it('copes with tests that look at the source', async () => {
