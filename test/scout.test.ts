@@ -116,7 +116,7 @@ it('has borders', () => {
 	});
 
 	// CI has pytest, so that this never goes unnoticed there.
-	it.skipIf(!process.env['CI'] && !hasPytest)('runs pytest', async () => {
+	it.skipIf(!process.env['GITHUB_ACTIONS'] && !hasPytest)('runs pytest', async () => {
 		const dir = makeRepo([
 			'init',
 			{
