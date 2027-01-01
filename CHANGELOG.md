@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.1.1 (2027-01-01)
+
+- Published from GitHub Actions with a signed record of the commit that it was built from. The tool itself has not changed
+
 ## 2.1.0 (2027-01-01)
 
 - `crapifyme fix` writes the missing tests with Claude Code or Codex. A test is kept only when it passes on your code and fails with the bug
