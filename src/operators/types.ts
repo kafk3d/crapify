@@ -52,3 +52,28 @@ export function operatorToken(node: Node): Node | null {
 
 export const named = (node: Node): Node[] =>
 	node.namedChildren.filter((c): c is Node => c !== null && c.type !== 'comment');
+
+/** Bounds that only move housekeeping by one step, or compare against a longer version tuple. */
+export const HOUSEKEEPING = /version_info|compact|prealloc/i;
+
+const literal = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Was `name` set from a call that gives an object or nothing? Then being falsy is being null. */
+export function neverFalsy(name: string, source: string, calls: string): boolean {
+	const set = new RegExp(`(?<![\\w.])${literal(name)}(?:\\s*:[^=\\n]+)?\\s*:?=(?!=)\\s*(.+)`, 'g');
+	const values = [...source.matchAll(set)].map(m => m[1]!.replace(/[;\s]+$/, ''));
+	const call = new RegExp(`\\b(?:${calls})\\(.*\\)$`);
+	return values.length > 0 && values.every(v => call.test(v));
+}
+
+/** A callee in this file that takes any number of equal arguments, where order rarely matters. */
+export function takesAnyNumber(name: string, source: string): boolean {
+	const n = literal(name);
+	return new RegExp(
+		[
+			`\\b${n}\\s*(?:=\\s*(?:async\\s*)?)?(?:<[^>(]*>)?\\(\\s*\\.\\.\\.\\w`,
+			`\\bdef ${n}\\(\\s*(?:(?:self|cls)\\s*,\\s*)?\\*\\w`,
+			`\\bclass ${n}\\b(?:(?!\\nclass )[\\s\\S])*?def __init__\\(\\s*self\\s*,\\s*\\*\\w`
+		].join('|')
+	).test(source);
+}

@@ -6,11 +6,23 @@ import { parseArgs } from 'node:util';
 import pc from 'picocolors';
 import { installedAgents, parseAgent, versionOf } from './agents.ts';
 import { deviousBugs, roomiest } from './devious.ts';
+import { fixTests } from './fix.ts';
 import { historyBugs } from './history.ts';
-import { candidates, pick } from './plant.ts';
-import { cleanUp } from './proc.ts';
+import { applyPatch, candidates, pick } from './plant.ts';
+import { cleanUp, run } from './proc.ts';
 import { Repo } from './repo.ts';
-import { summary, toCard, toDetail, toJson, toMarkdown, toTerminal } from './report.ts';
+import {
+	fixToMarkdown,
+	fixToTerminal,
+	isCaught,
+	summary,
+	toCard,
+	toDetail,
+	toJson,
+	toMarkdown,
+	toTerminal,
+	wasRun
+} from './report.ts';
 import {
 	agentReviewer,
 	askWith,
@@ -22,9 +34,17 @@ import {
 	runReviews,
 	type Reviewer
 } from './review.ts';
-import { last, save } from './store.ts';
+import { last, save, savePatch } from './store.ts';
 import { runTests } from './tests.ts';
-import { UserError, type Bug, type BugResult, type Cover, type Report } from './types.ts';
+import {
+	NothingToBreak,
+	UserError,
+	type Bug,
+	type BugResult,
+	type Cover,
+	type FixReport,
+	type Report
+} from './types.ts';
 
 const { version } = JSON.parse(
 	readFileSync(new URL('../package.json', import.meta.url), 'utf8')
@@ -34,9 +54,10 @@ const { version } = JSON.parse(
 
 const HELP = `
 Plants realistic bugs in a copy of your repo and shows who misses them.
-Your files are never changed.
+Your files are never changed, unless you ask with fix --apply.
 
   crapifyme                  which bugs do my tests miss? (free, runs locally)
+  crapifyme fix              write the missing tests, each proven to catch its bug (uses your agent)
   crapifyme review           which bugs does my AI reviewer miss? (uses your agent)
   crapifyme show [id]        the last report, or one bug with its diff
 
@@ -60,10 +81,14 @@ Review
   --reviewer-cmd <command>   any other reviewer; runs in a repo where main is the base
   --missed                   only bugs that the tests missed in the last report
   --devious                  let an agent write subtle bugs, each proven by a test
-  --judge, --author <agent>  who grades the reviews, and who writes devious bugs
+  --judge <agent>            who grades the reviews
   --prompt <text>            what to ask the reviewer
   --vanilla                  ignore your own agent settings and instructions
   --yes                      do not ask before using your agents
+
+Fix
+  --apply                    add the new tests to your files right away
+  --author <agent>           who writes the tests, or the devious bugs
 
 Output
   --json  --md  --card <file.svg>
@@ -102,6 +127,7 @@ const options = {
 	author: { type: 'string' },
 	prompt: { type: 'string' },
 	vanilla: { type: 'boolean' },
+	apply: { type: 'boolean' },
 	yes: { type: 'boolean', short: 'y' },
 	json: { type: 'boolean' },
 	md: { type: 'boolean' },
@@ -175,7 +201,7 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 			found = await find(cover);
 		}
 		if (!found.length)
-			throw new UserError(
+			throw new NothingToBreak(
 				'Found nothing to break. crapify works on JavaScript, TypeScript and Python code.'
 			);
 		bugs = pick(found, limit, seed);
@@ -293,6 +319,82 @@ async function reviews(repo: Repo, flags: Flags, seed: number): Promise<Report> 
 	return report('review', repo, seed, titles, results, summaries, notes);
 }
 
+const gapIn = (b: BugResult): boolean =>
+	b.results.some(
+		r => r.guard === 'tests' && (r.verdict === 'missed' || r.verdict === 'not-exercised')
+	);
+
+/** Bugs that the tests miss: from the last report while it still fits the code, else from a new run. */
+async function gaps(repo: Repo, flags: Flags, seed: number): Promise<BugResult[]> {
+	const known = last(repo.root)?.bugs ?? [];
+	if (flags.bug) {
+		const ids = previous(repo, flags.bug.split(',')).map(b => b.id);
+		return known.filter(b => ids.includes(b.bug.id));
+	}
+	const fits = async ({ bug }: BugResult) => {
+		for (const patch of bug.patches) {
+			const source = await repo.show(repo.snapshot, patch.file).catch(() => '');
+			if (applyPatch(source, patch) === null) return false;
+		}
+		return true;
+	};
+	const ignored = repo.ignored();
+	const open: BugResult[] = [];
+	for (const b of known) if (gapIn(b) && !ignored(b.bug) && (await fits(b))) open.push(b);
+	if (open.length && !flags.base && !flags.from) return open;
+	const fresh = await tests(repo, flags, seed);
+	save(repo.root, fresh);
+	if (!fresh.bugs.some(wasRun))
+		throw new UserError(`No bugs could be tried. ${fresh.notes.join(' ')}`.trim());
+	return fresh.bugs.filter(gapIn);
+}
+
+async function fix(repo: Repo, flags: Flags, seed: number): Promise<void> {
+	const spec = flags.author ?? (await installedAgents())[0];
+	if (!spec) throw new UserError('Writing tests needs claude or codex.');
+	const author = parseAgent(spec);
+	if (!(await versionOf(author.tool))) throw new UserError(`"${spec}" is not installed.`);
+	const missed = await gaps(repo, flags, seed);
+	const result: FixReport = {
+		schema: 1,
+		command: 'fix',
+		version,
+		createdAt: new Date().toISOString(),
+		repo: basename(repo.root),
+		author: author.name,
+		fixes: [],
+		patch: '',
+		patchFile: null,
+		applied: false
+	};
+	if (missed.length) {
+		await confirm(
+			`${author.name} will write tests for ${missed.length} ${missed.length === 1 ? 'bug' : 'bugs'} that your tests miss. They run in a copy on this machine. ${COST}`,
+			flags
+		);
+		Object.assign(result, await fixTests(repo, missed, author, { ...flags, onProgress: progress }));
+	}
+	let problem = '';
+	if (result.patch) {
+		result.patchFile = savePatch(repo.root, result.patch);
+		if (flags.apply) {
+			// Git applies all of it or nothing, and refuses when a file has changed in the meantime.
+			const r = await run(['git', 'apply', result.patchFile], { cwd: repo.root });
+			result.applied = r.code === 0;
+			if (!result.applied) problem = r.stderr.trim();
+		}
+	}
+	clearProgress();
+	process.stdout.write(
+		flags.json
+			? `${JSON.stringify(result, null, 2)}\n`
+			: flags.md
+				? fixToMarkdown(result)
+				: fixToTerminal(result)
+	);
+	if (problem) throw new UserError(`The tests could not be added to your files: ${problem}`);
+}
+
 function report(
 	command: Report['command'],
 	repo: Repo,
@@ -345,7 +447,7 @@ async function main(): Promise<number> {
 		throw new UserError(
 			`crapifyme 2 no longer has "${command}". Use ${RETIRED[command]}, or npx crapifyme@1 ${command} (it can break code, so check the diff).`
 		);
-	if (!['tests', 'review', 'show'].includes(command) || extra || (id && command !== 'show'))
+	if (!['tests', 'fix', 'review', 'show'].includes(command) || extra || (id && command !== 'show'))
 		throw new UserError(`Unknown command "${positionals.join(' ')}". See crapifyme --help`);
 
 	const repo = await Repo.open(process.cwd());
@@ -361,16 +463,20 @@ async function main(): Promise<number> {
 		return 0;
 	}
 	const seed = number(flags, 'seed', 1);
+	if (command === 'fix') {
+		await fix(repo, flags, seed);
+		return 0;
+	}
 	const threshold = number(flags, 'fail-under', 0);
 	const result = await (command === 'review' ? reviews : tests)(repo, flags, seed);
 	save(repo.root, result);
 	print(result, flags);
-	if (!flags.json && !flags.md && summary(result).missed)
-		console.log(
-			pc.dim(
-				`See a bug: npx crapifyme show ${result.bugs.find(b => !b.results.some(r => r.verdict === 'caught'))?.bug.id}\n`
-			)
-		);
+	if (!flags.json && !flags.md && summary(result).missed) {
+		const open = result.bugs.find(b => wasRun(b) && !b.results.some(isCaught));
+		console.log(pc.dim(`See a bug: npx crapifyme show ${open?.bug.id}`));
+		if (command === 'tests') console.log(pc.dim('Write the missing tests: npx crapifyme fix'));
+		console.log();
+	}
 	const { score } = summary(result);
 	return threshold && (score === null || score < threshold) ? 1 : 0;
 }
@@ -389,7 +495,7 @@ main()
 	.catch(error => {
 		clearProgress();
 		console.error(error instanceof UserError ? error.message : error);
-		return 2;
+		return error instanceof NothingToBreak ? 3 : 2;
 	})
 	.then(code => {
 		cleanUp();

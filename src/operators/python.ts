@@ -7,7 +7,10 @@ import {
 	operatorToken,
 	swap,
 	type Edit,
-	type Operator
+	type Operator,
+	HOUSEKEEPING,
+	neverFalsy,
+	takesAnyNumber
 } from './types.ts';
 
 const isExit = (block: Node | null): boolean => {
@@ -101,7 +104,7 @@ export const pythonOperators: Operator[] = [
 		plant(node) {
 			const op = operatorToken(node);
 			const next = op && flipBoundary(op.type);
-			if (!op || !next || named(node).length !== 2) return null;
+			if (!op || !next || HOUSEKEEPING.test(node.text) || named(node).length !== 2) return null;
 			return {
 				edits: [swap(op, next)],
 				title: `Boundary moved from \`${op.type}\` to \`${next}\``,
@@ -169,10 +172,11 @@ export const pythonOperators: Operator[] = [
 	{
 		id: 'truthiness-check',
 		on: ['comparison_operator'],
-		plant(node) {
+		plant(node, source) {
 			const [left, right] = named(node);
 			if (!left || right?.type !== 'none' || !/\bis not None$/.test(node.text)) return null;
-			if (!inCondition(node)) return null;
+			if (!inCondition(node) || neverFalsy(left.text, source, 'match|search|fullmatch'))
+				return null;
 			return {
 				edits: [swap(node, left.text)],
 				title: 'None check became a truthiness check',
@@ -265,13 +269,14 @@ export const pythonOperators: Operator[] = [
 	{
 		id: 'arguments-swapped',
 		on: ['call'],
-		plant(node) {
+		plant(node, source) {
 			const list = args(node);
 			const name = method(node)?.text ?? calls(node);
 			if (
-				/^(max|min|hypot|gcd|add|multiply|distance|swap|cast|TypeVar|NewType|isinstance|issubclass|getattr|hasattr|setattr|print|isclose|debug|info|warning|error|join|zip|union)$/.test(
+				/^(max|min|hypot|gcd|add|multiply|distance|swap|cast|TypeVar|NewType|isinstance|issubclass|getattr|hasattr|setattr|print|isclose|debug|info|warning|error|join|zip|union|suppress)$/.test(
 					name
-				)
+				) ||
+				takesAnyNumber(name, source)
 			)
 				return null;
 			for (let i = 0; i + 1 < list.length; i++) {

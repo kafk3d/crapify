@@ -9,7 +9,16 @@ import {
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
-import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
+import {
+	basename,
+	delimiter,
+	dirname,
+	isAbsolute,
+	join,
+	normalize,
+	relative,
+	sep
+} from 'node:path';
 import { applyPatch } from './plant.ts';
 import { run, tempDir, type RunResult } from './proc.ts';
 import type { Repo } from './repo.ts';
@@ -127,6 +136,18 @@ export class Testbed {
 		} finally {
 			for (const [file, text] of originals) writeFileSync(join(this.dir, file), text);
 		}
+	}
+
+	/** Is this path, named by an agent, really in the copy? Dependencies are links to the originals. */
+	contains(path: string): boolean {
+		if (isAbsolute(path)) return false;
+		const parts = normalize(path).split(sep);
+		if (parts.some(p => p === '..' || p === '.git' || p === 'node_modules')) return false;
+		let at = join(this.dir, path);
+		while (!lstatSync(at, { throwIfNoEntry: false })) at = dirname(at);
+		if (!existsSync(at)) return false;
+		const inside = relative(realpathSync(this.dir), realpathSync(at));
+		return !isAbsolute(inside) && inside.split(sep)[0] !== '..';
 	}
 
 	patched(patches: Patch[]): Map<string, string> | null {

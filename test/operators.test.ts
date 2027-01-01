@@ -147,6 +147,7 @@ describe('stays quiet when the change would be harmless or wrong', () => {
 	});
 
 	it.each([
+		['arguments-swapped', def('with suppress(TypeError, KeyError):\n        go()')],
 		['mutable-default', def('if b is None:\n        b = {}\n    go(**b)', 'a, b=None')],
 		['shared-state-mutated', def('c = a.copy()\n    return c')],
 		['zero-treated-as-missing', def('return a if a is not None else 0')],
@@ -154,6 +155,46 @@ describe('stays quiet when the change would be harmless or wrong', () => {
 		['lock-removed', def('with open(a) as f:\n        go(f)')]
 	])('python %s: %s', async (operator, source) => {
 		expect(await plant('a.py', source, operator)).toEqual([]);
+	});
+});
+
+describe('harmless bugs found by benchmarks', () => {
+	const proto = (value: string) =>
+		fn(`const p = ${value};\n  if (p !== null && p !== a) return 1;`);
+	const sum = (parameters: string) =>
+		`function total(${parameters}) { return 0; }\n${fn('return total(a, b);')}`;
+
+	it.each([
+		['truthiness-check', 'a.ts', proto('Object.getPrototypeOf(a)'), proto('a.count')],
+		['truthiness-check', 'a.ts', proto('/x/.exec(a)'), proto('a.match(/x/)[1]')],
+		['arguments-swapped', 'a.ts', sum('...n: number[]'), sum('x: number, y: number')],
+		[
+			'boundary-shifted',
+			'a.ts',
+			fn('if (a > compactionThreshold) go();'),
+			fn('if (a > threshold) go();')
+		],
+		[
+			'boundary-shifted',
+			'a.py',
+			def('if sys.version_info >= (3, 12):\n        go()'),
+			def('if a >= b:\n        go()')
+		],
+		[
+			'truthiness-check',
+			'a.py',
+			def('m = re.match("x", a)\n    if m is not None:\n        go()'),
+			def('m = a.count\n    if m is not None:\n        go()')
+		],
+		[
+			'arguments-swapped',
+			'a.py',
+			`class combine(base):\n    """Adds."""\n\n    def __init__(self, *parts):\n        pass\n\n\n${def('return combine(a, b)')}`,
+			`class combine(base):\n    def __init__(self, x, y):\n        pass\n\n\nclass other(base):\n    def __init__(self, *parts):\n        pass\n\n\n${def('return combine(a, b)')}`
+		]
+	])('%s in %s', async (operator, file, harmless, real) => {
+		expect(await plant(file, harmless, operator)).toEqual([]);
+		expect(await plant(file, real, operator)).toHaveLength(1);
 	});
 });
 

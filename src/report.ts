@@ -1,9 +1,9 @@
 import pc from 'picocolors';
-import type { BugResult, GuardResult, Report } from './types.ts';
+import type { Bug, BugResult, Fix, FixReport, GuardResult, Report } from './types.ts';
 
 export const isCaught = (r: GuardResult): boolean =>
 	r.verdict === 'caught' || r.verdict === 'timeout';
-const wasRun = (b: BugResult): boolean => b.results.some(r => r.verdict !== 'not-run');
+export const wasRun = (b: BugResult): boolean => b.results.some(r => r.verdict !== 'not-run');
 
 export function summary(report: Report) {
 	const tried = report.bugs.filter(wasRun);
@@ -44,8 +44,8 @@ function headline(report: Report): string {
 		: `None of the ${s.planted} bugs got past every reviewer`;
 }
 
-const place = (b: BugResult) =>
-	`${b.bug.file}:${b.bug.line}${b.bug.symbol ? ` (${b.bug.symbol})` : ''}`;
+const place = ({ bug }: { bug: Bug }) =>
+	`${bug.file}:${bug.line}${bug.symbol ? ` (${bug.symbol})` : ''}`;
 
 export function toTerminal(report: Report): string {
 	const out: string[] = [
@@ -117,7 +117,101 @@ export function toMarkdown(report: Report): string {
 		out.push(
 			`| ${safe(b.bug.title)} (${b.bug.id}) | \`${b.bug.file}:${b.bug.line}\` | ${guards.map(g => cell(b, g)).join(' | ')} |`
 		);
+	for (const b of report.bugs.filter(b => wasRun(b) && !b.results.every(isCaught))) {
+		const fence = '`'.repeat(
+			Math.max(3, ...[...b.bug.diff.matchAll(/`+/g)].map(m => m[0].length + 1))
+		);
+		out.push(
+			'',
+			`<details><summary>${inline(b.bug.title)} in <code>${xml(b.bug.file)}:${b.bug.line}</code></summary>`,
+			'',
+			b.bug.why,
+			'',
+			`${fence}diff`,
+			b.bug.diff,
+			fence,
+			'',
+			b.results
+				.filter(r => !isCaught(r) && r.verdict !== 'not-run')
+				.map(reason)
+				.join('; '),
+			'',
+			'</details>'
+		);
+	}
 	for (const note of report.notes) out.push('', note);
+	return `${out.join('\n')}\n`;
+}
+
+/** Markdown is not read inside a summary tag, so code needs a tag of its own. */
+const inline = (text: string): string => xml(text).replace(/`([^`]*)`/g, '<code>$1</code>');
+
+const colored = (diff: string): string =>
+	diff
+		.split('\n')
+		.map(l => (l.startsWith('-') ? pc.red(l) : l.startsWith('+') ? pc.green(l) : pc.dim(l)))
+		.join('\n');
+
+const fixed = (report: FixReport) => report.fixes.filter(f => f.status === 'fixed').length;
+
+function fixHeadline(report: FixReport): string {
+	const n = fixed(report);
+	if (!report.fixes.length) return 'Your tests caught every bug, so there is nothing to fix';
+	if (!n) return 'No new test held up';
+	return n === 1
+		? 'Wrote 1 test that passes on your code and fails with its bug'
+		: `Wrote ${n} tests that pass on your code and fail with their bug`;
+}
+
+function outcome(fix: Fix): string {
+	const reason = fix.reason?.replace(/\.$/, '');
+	if (fix.status === 'fixed') return `new test in ${fix.file}`;
+	if (fix.status === 'covered') return 'a test catches this by now';
+	if (fix.status === 'harmless') return `probably harmless: ${reason}`;
+	return `no test for it: ${reason}`;
+}
+
+const addWith = (report: FixReport): string => `git apply "${report.patchFile}"`;
+
+export function fixToTerminal(report: FixReport): string {
+	const marks = {
+		fixed: pc.green('✓ '),
+		covered: pc.green('✓ '),
+		harmless: pc.yellow('~ '),
+		failed: '💩'
+	};
+	const out = [''];
+	for (const f of report.fixes) {
+		out.push(`${marks[f.status]} ${pc.bold(f.bug.title)}  ${pc.dim(f.bug.id)}`);
+		out.push(`   ${pc.cyan(place(f))}`);
+		out.push(`   ${outcome(f).replaceAll('\n', '\n   ')}`);
+		if (f.doubt) out.push(`   ${pc.yellow(`worth a look: ${f.doubt.replace(/\.$/, '')}`)}`);
+		out.push('');
+	}
+	if (report.patch) out.push(colored(report.patch.trimEnd()), '');
+	out.push(pc.bold(fixHeadline(report)));
+	if (report.applied) out.push(pc.dim('They are in your working tree, not committed'));
+	else if (report.patchFile) out.push('', `Read them above, then add them with:`, addWith(report));
+	const harmless = report.fixes.filter(f => f.status === 'harmless');
+	if (harmless.length)
+		out.push(
+			'',
+			pc.dim(
+				`To mute harmless bugs, put their ids in .crapifyignore: ${harmless.map(f => f.bug.id).join(', ')}`
+			)
+		);
+	out.push('');
+	return out.join('\n');
+}
+
+export function fixToMarkdown(report: FixReport): string {
+	const out = [`**${fixHeadline(report)}**`, ''];
+	for (const f of report.fixes) {
+		const [first = ''] = outcome(f).split('\n');
+		out.push(`- ${f.bug.title} (\`${f.bug.file}:${f.bug.line}\`): ${first}`);
+		if (f.doubt) out.push(`  - Worth a look: ${f.doubt}`);
+	}
+	if (report.patch) out.push('', '~~~~diff', report.patch.trimEnd(), '~~~~');
 	return `${out.join('\n')}\n`;
 }
 
@@ -157,10 +251,6 @@ ${body}
 }
 
 export function toDetail(b: BugResult): string {
-	const diff = b.bug.diff
-		.split('\n')
-		.map(l => (l.startsWith('-') ? pc.red(l) : l.startsWith('+') ? pc.green(l) : pc.dim(l)))
-		.join('\n');
 	const verdicts = b.results.map(r =>
 		isCaught(r)
 			? `${pc.green('✓')} ${r.guard} caught it${r.evidence ? `: ${r.evidence}` : ''}`
@@ -173,7 +263,7 @@ export function toDetail(b: BugResult): string {
 		`${pc.bold(b.bug.title)}  ${pc.dim(b.bug.id)}`,
 		b.bug.why,
 		'',
-		diff,
+		colored(b.bug.diff),
 		'',
 		...verdicts,
 		...b.results
