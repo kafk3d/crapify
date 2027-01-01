@@ -49,7 +49,7 @@ With `--devious`, each bug has to get past your existing tests, and a new test h
 
 Reviews use your own plan or API key. crapify tells you how many it will run and asks first. Our runs with Claude cost $0.50 to $0.70 per review at API prices.
 
-In [a first test](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) Claude Code caught all 12 planted bugs in two libraries, and made 60 remarks on the same changes with nothing planted. So for a strong reviewer, watch the noise and try `--devious`.
+In [a first test](https://github.com/kafk3d/crapify/tree/main/docs/benchmarks/2027-01-01) Claude Code caught all 17 planted bugs in two libraries. Five of them were devious, and the library's own tests let all five through. Claude also made 63 remarks on the same changes with nothing planted. So with a strong reviewer, watch the noise, and look at your tests first.
 
 ## For coding agents
 
