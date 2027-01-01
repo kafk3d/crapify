@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findGodot, Graph, imported, projectOf } from '../src/godot.ts';
+import { findGodot, Graph, named, projectOf } from '../src/godot.ts';
 import { applyPatch, candidates } from '../src/plant.ts';
 import { isSource } from '../src/repo.ts';
 import { insertBefore } from '../src/scout.ts';
@@ -128,18 +128,35 @@ describe('the graph of a Godot project', () => {
 		});
 	});
 
-	it('knows what Godot put next to the files it came from', () => {
+	it('knows which files outside git the game and its tests name', () => {
 		const dir = temp();
 		write(dir, {
-			'game/ui/text.csv.import':
-				'[deps]\n\nfiles=["res://ui/text.ru.translation"]\n\ndest_files=["res://ui/text.ru.translation", "res://ui/text.en.translation"]\n',
-			'game/icon.png.import': 'dest_files=["res://.godot/imported/icon.ctex"]\n',
-			'game/odd.csv.import': 'dest_files=["res://../outside.translation"]\n'
+			'game/project.godot':
+				'[application]\nrun/main_scene="res://main.tscn"\n[internationalization]\nlocale/translations=PackedStringArray("res://ui/text.ru.translation")\n',
+			'game/main.tscn': '[ext_resource path="res://main.gd"]',
+			'game/main.gd':
+				'extends Node\nconst BAKE = "res://.cache/bake/"\nconst RUN = "res://../run"\nconst UI = "res://ui/"\nconst GONE = "res://gone.bin"\n',
+			'game/tools/look.gd': 'const OUT = "res://captures/"\n',
+			'game/tests/a_test.gd': 'extends SceneTree\nconst DATA = "res://data/heights.bin"\n',
+			'game/ui/text.csv': '',
+			...Object.fromEntries(
+				[
+					'game/ui/text.ru.translation',
+					'game/.cache/bake/sky.bin',
+					'game/captures/1.png',
+					'game/data/heights.bin',
+					'run/a.txt'
+				].map(f => [f, 'x'])
+			)
 		});
-		const files = ['ui/text.csv.import', 'icon.png.import', 'odd.csv.import', 'gone.import'];
+		const files = ['project.godot', 'main.tscn', 'main.gd', 'tools/look.gd', 'tests/a_test.gd'];
 		expect(
-			imported(dir, 'game', [...files.map(f => `game/${f}`), 'game/ui/text.en.translation'])
-		).toEqual(['game/ui/text.ru.translation']);
+			named(
+				dir,
+				'game',
+				[...files, 'ui/text.csv'].map(f => `game/${f}`)
+			).sort()
+		).toEqual(['game/.cache/bake', 'game/data/heights.bin', 'game/ui/text.ru.translation']);
 	});
 
 	it('finds the project that a file belongs to', () => {

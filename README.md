@@ -62,6 +62,7 @@ Run the same `npx crapifyme` in the folder of your game. It knows mistakes that 
 
 - Tests written with GUT or gdUnit4 are found by what they extend. So are plain scripts and scenes named `test_*.gd` or `*_test.gd` that end with `quit(1)` when something is wrong
 - Each run gets an empty home folder, so your savegames in `user://` are never read or changed
+- Files that git ignores come along when your scripts name them, such as baked light or translations. Files that look like secrets do not
 - Bugs that Godot would not compile are left out. So is code that only your own tools load
 - It picks the Godot that fits `project.godot`. Choose another one with `--godot <path>`
 - It checks logic such as damage, saving or the inventory. Whether a jump feels right is still up to you

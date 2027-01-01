@@ -5,7 +5,7 @@ import { run, tempDir } from './proc.ts';
 import { UserError, type Cover } from './types.ts';
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-const SECRET =
+export const SECRET =
 	/(^|\/)(\.env(\..+)?|.*\.(pem|key|p12|pfx|keystore)|id_(rsa|ed25519|ecdsa)|\.npmrc|\.netrc|credentials(\.json)?|.*secrets?\.(json|ya?ml|toml))$/i;
 const NOT_SOURCE = [
 	/(^|\/)(__tests__|__mocks__|tests?|specs?|e2e|fixtures?|mocks?|testing|node_modules|dist|build|vendor|migrations|generated|__generated__|examples?|docs|scripts|bench(marks?)?)\//,

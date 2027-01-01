@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, posix, relative } from 'node:path';
+import { delimiter, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { langOf } from './parse.ts';
 import { tempDir } from './proc.ts';
@@ -190,18 +190,32 @@ export class GodotSuite {
 		this.command = `${quote(process.execPath)} ${quote(join(scripts, 'run.mjs'))}`;
 	}
 
-	/** The tests that get to any of these files, those closest to them first. */
+	/** The tests that get to any of these files, the most focused first. */
 	static create(graph: Graph, files: string[], stop: number): GodotSuite | null {
 		const all = graph.tests();
 		if (!all) return null;
 		const near = all.tests.flatMap(test => {
 			const far = graph.distances(test);
 			const steps = files.map(f => far.get(f)).filter(n => n !== undefined);
-			return steps.length ? [{ test, steps: Math.min(...steps), size: far.size }] : [];
+			return steps.length
+				? [
+						{
+							test,
+							steps: Math.min(...steps),
+							// Small differences say nothing, so about a quarter more counts as the same.
+							reach: Math.round(Math.log(far.size) * 4),
+							length: graph.text(test).length
+						}
+					]
+				: [];
 		});
-		// Scripts answer in seconds, while a scene often plays a part of the game.
+		// Scripts answer in seconds, while a scene often plays a part of the game. And a test that loads
+		// little checks it closely, while one that loads everything takes long and looks at the whole.
 		const isScene = (n: { test: string }) => Number(n.test.endsWith('.tscn'));
-		near.sort((a, b) => isScene(a) - isScene(b) || a.steps - b.steps || a.size - b.size);
+		near.sort(
+			(a, b) =>
+				isScene(a) - isScene(b) || a.reach - b.reach || a.steps - b.steps || a.length - b.length
+		);
 		return near.length
 			? new GodotSuite(
 					all.kind,
@@ -294,20 +308,24 @@ export function place(
 export const isGodot = (file: string): boolean => langOf(file) === 'gdscript';
 
 /**
- * What Godot made from other files and put next to them instead of into `.godot`, such as
- * translations. Git often ignores these, yet scripts that preload them do not load without them.
+ * Paths that the game or its tests name, and that git does not have: translations that Godot makes,
+ * baked light, large data. Without them many tests fail for a reason that has nothing to do with bugs.
  */
-export function imported(root: string, project: string, files: string[]): string[] {
-	const made: string[] = [];
-	for (const file of files) {
-		if (!file.endsWith('.import') || !existsSync(join(root, file))) continue;
-		const text = readFileSync(join(root, file), 'utf8');
-		const list = /^dest_files=\[(.*)\]/m.exec(text)?.[1] ?? '';
-		for (const [, path] of list.matchAll(/"res:\/\/([^"]+)"/g))
-			if (!path!.startsWith('.godot/')) made.push(join(project, path!));
-	}
-	const known = new Set(files);
-	return made.filter(f => !known.has(f) && !relative(project || '.', f).startsWith('..'));
+export function named(root: string, project: string, files: string[]): string[] {
+	const own = files.map(f => posix.relative(project || '.', f));
+	const known = new Set<string>();
+	for (const file of own)
+		for (let at = file; at !== '.' && !known.has(at); at = posix.dirname(at)) known.add(at);
+	const graph = new Graph(join(root, project), own);
+	const tests = graph.tests()?.tests ?? [];
+	const found = new Set<string>();
+	for (const file of new Set([...graph.game(), ...graph.distances(...tests).keys()]))
+		for (const [, path] of graph.text(file).matchAll(/res:\/\/([^"'\s]+)/g)) {
+			const at = posix.normalize(path!).replace(/\/$/, '');
+			if (/^\.\.?(\/|$)|^\.godot(\/|$)/.test(at) || known.has(at)) continue;
+			if (existsSync(join(root, project, at))) found.add(posix.join(project, at));
+		}
+	return [...found];
 }
 
 /** In a Godot project, keeps to what the game itself loads, when there is any of that. */

@@ -22,10 +22,10 @@ import {
 	relative,
 	sep
 } from 'node:path';
-import { findGodot, imported, isGodot, ownHome, projectOf } from './godot.ts';
+import { findGodot, isGodot, named, ownHome, projectOf } from './godot.ts';
 import { applyPatch } from './plant.ts';
 import { run, tempDir, type RunResult } from './proc.ts';
-import type { Repo } from './repo.ts';
+import { SECRET, type Repo } from './repo.ts';
 import { UserError, type Patch } from './types.ts';
 
 const TOOL_CACHES = new Set(['.cache', '.vite', '.vitest', '.vite-temp']);
@@ -108,14 +108,14 @@ export class Testbed {
 		const { root, snapshot } = this.repo;
 		const within = (f: string) => !game || f.startsWith(`${game}/`);
 		const files = (await this.repo.files(snapshot)).filter(within);
+		// Plugins with compiled parts often stay out of git, and nothing loads without them.
+		const wanted = [join(game, 'addons'), ...named(root, game, files)];
 		const ignored = await run(
-			['git', 'ls-files', '-o', '-i', '--exclude-standard', '-z', '--', join(game, 'addons')],
-			{ cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }
+			['git', 'ls-files', '-o', '-i', '--exclude-standard', '-z', '--', ...wanted],
+			{ cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1' } }
 		);
 		this.clone(files.filter(f => !isGodot(f)));
-		// Plugins with compiled parts often stay out of git, and nothing loads without them.
-		this.clone(ignored.stdout.split('\0').filter(Boolean));
-		this.clone(imported(root, game, files));
+		this.clone(ignored.stdout.split('\0').filter(f => f && !SECRET.test(f)));
 		await this.repo.checkout(snapshot, this.dir, files.filter(isGodot));
 	}
 
