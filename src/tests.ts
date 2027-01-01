@@ -1,9 +1,9 @@
 import { availableParallelism } from 'node:os';
-import type { Node } from 'web-tree-sitter';
-import { langOf, parse } from './parse.ts';
+import { langOf } from './parse.ts';
 import { pool, type RunResult } from './proc.ts';
 import type { Repo } from './repo.ts';
 import { testCommands, type TestCommand } from './runners.ts';
+import { insertBefore, Scout } from './scout.ts';
 import { tail, Testbed } from './testbed.ts';
 import { UserError, type Bug, type BugResult, type GuardResult } from './types.ts';
 
@@ -28,13 +28,18 @@ class Suites {
 	private readonly files: string[];
 	private readonly options: TestOptions;
 	private readonly scope: string;
+	private readonly scout: Scout;
+	/** Which tests get to which bug, by clean run. */
+	private readonly visits = new Map<string, Map<string, Set<string>>>();
+	private readonly fair = new Map<string, Promise<boolean>>();
 	/** Slowest clean run so far, which sets the time limits. */
 	slowest = 0;
 
-	constructor(files: string[], options: TestOptions, scope: string) {
+	constructor(files: string[], options: TestOptions, scope: string, scout: Scout) {
 		this.files = files;
 		this.options = options;
 		this.scope = scope;
+		this.scout = scout;
 	}
 
 	commands(bed: Testbed, file: string): TestCommand[] {
@@ -46,11 +51,41 @@ class Suites {
 		const key = this.key(bed, command);
 		let result = this.clean.get(key);
 		if (!result) {
-			result = bed.run(baseline, { cwd, timeout: 900_000 }).then(r => {
+			result = this.observe(bed, command).then(async seen => {
+				// Marks change the source, and some tests look at that. Without them it has to be green.
+				const r = seen ?? (await bed.run(baseline, { cwd, timeout: 900_000 }));
 				this.slowest = Math.max(this.slowest, r.ms);
 				return r;
 			});
 			this.clean.set(key, result);
+		}
+		return result;
+	}
+
+	/** A clean run that also learns which tests get to which bug. Null when it is not green. */
+	private async observe(bed: Testbed, command: TestCommand): Promise<RunResult | null> {
+		const { baseline, cwd } = command;
+		if (!this.scout.files.size) return null;
+		const r = await bed.with(this.scout.files, () => bed.run(baseline, { cwd, timeout: 900_000 }));
+		const seen = this.scout.take(bed, cwd);
+		if (r.code !== 0) return null;
+		this.visits.set(this.key(bed, command), seen);
+		return r;
+	}
+
+	/** Tests known to get to the bug. Undefined when none was seen there, which proves nothing. */
+	visitors(bed: Testbed, command: TestCommand, bug: Bug): string[] | undefined {
+		const seen = this.visits.get(this.key(bed, command))?.get(bug.id);
+		return seen && [...seen].filter(Boolean);
+	}
+
+	/** Do these tests pass on clean code when they run without the others? */
+	passAlone(bed: Testbed, text: string, cwd: string): Promise<boolean> {
+		const key = `${cwd}\0${text}`;
+		let result = this.fair.get(key);
+		if (!result) {
+			result = bed.run(text, { cwd, timeout: this.limit }).then(r => r.code === 0);
+			this.fair.set(key, result);
 		}
 		return result;
 	}
@@ -60,13 +95,14 @@ class Suites {
 		const [command] = this.commands(beds[0]!, file);
 		if (!command) return null;
 		const runs = await Promise.all(
-			beds.map(bed => {
+			beds.map((bed, i) => {
+				if (i === 0) return this.observe(bed, command);
 				const { baseline, cwd } = this.commands(bed, file)[0]!;
 				return bed.run(baseline, { cwd, timeout: 900_000 });
 			})
 		);
-		if (runs.some(r => r.code !== 0)) return null;
-		this.slowest = Math.max(this.slowest, ...runs.map(r => r.ms));
+		if (!runs.every(r => r?.code === 0)) return null;
+		this.slowest = Math.max(this.slowest, ...runs.map(r => r!.ms));
 		this.clean.set(this.key(beds[0]!, command), Promise.resolve(runs[0]!));
 		return command;
 	}
@@ -111,24 +147,10 @@ class Suites {
 
 /** Puts a crash right before the broken line: do the tests get there? */
 async function probe(bed: Testbed, bug: Bug): Promise<Map<string, string> | null> {
-	const source = bed.read(bug.file);
 	const lang = langOf(bug.file)!;
-	const tree = await parse(source, lang);
-	const lines = source.split('\n');
-	const row = bug.line - 1;
-	const column = Math.max(0, (lines[row] ?? '').search(/\S/));
-	let node: Node | null = tree.rootNode.descendantForPosition({ row, column });
-	const isBlock = (n: Node | null) => n?.type === 'statement_block' || n?.type === 'block';
-	while (node && !isBlock(node.parent)) node = node.parent;
-	const at = node?.startIndex;
-	tree.delete();
-	if (at === undefined) return null;
-	const text = lang === 'python' ? 'raise RuntimeError("probe"); ' : 'throw new Error("probe"); ';
-	// `raise X; if y:` is not valid Python, so a compound statement gets its own line.
-	const indent = source.slice(source.lastIndexOf('\n', at - 1) + 1, at);
-	const insert = lang === 'python' ? `raise RuntimeError("probe")\n${indent}` : text;
-	if (lang === 'python' && indent.trim()) return null;
-	return new Map([[bug.file, source.slice(0, at) + insert + source.slice(at)]]);
+	const text = lang === 'python' ? 'raise RuntimeError("probe")' : 'throw new Error("probe");';
+	const source = await insertBefore(bed.read(bug.file), lang, [{ line: bug.line, text }]);
+	return source === null ? null : new Map([[bug.file, source]]);
 }
 
 function evidence(output: string): string | undefined {
@@ -155,7 +177,7 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 
 	say('running the tests without bugs');
 	const files = [...new Set(bugs.map(b => b.file))];
-	const suites = new Suites(files, options, repo.scope);
+	const suites = new Suites(files, options, repo.scope, await Scout.create(first, bugs));
 	const broken = new Map<string, string>();
 	const shared = beds.length > 1 ? await suites.together(beds, files[0]!) : null;
 	let usual: TestCommand | undefined;
@@ -225,12 +247,24 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 			if (verdict === 'caught') result.evidence = evidence(`${r.stdout}\n${r.stderr}`);
 			return result;
 		};
-		const tryTests = ({ command, cwd }: TestCommand) =>
+		const tryTests = ({ command, cwd }: Pick<TestCommand, 'command' | 'cwd'>) =>
 			attempt('tests', command, cwd, suites.limit);
 		const firstCommand = (await suites.firstGreen(bed, bug.file))!;
-		let result = await tryTests(firstCommand);
-		if (result.verdict === 'missed') {
-			// Only a bug that slipped through raises the question whether the tests load the file.
+		const visitors = suites.visitors(bed, firstCommand, bug);
+		let result: GuardResult | undefined;
+		if (visitors?.length && firstCommand.only) {
+			// The tests that get there are the ones that can notice, and a fraction of the whole suite.
+			const { cwd } = firstCommand;
+			const text = firstCommand.only(visitors);
+			const quick = await tryTests({ command: text, cwd });
+			// Fewer tests can fail for reasons of their own, such as order or a coverage limit.
+			if (quick.verdict !== 'missed' && (await suites.passAlone(bed, text, cwd))) result = quick;
+		}
+		// Only all of them together can say that nobody notices.
+		result ??= await tryTests(firstCommand);
+		if (result.verdict === 'missed' && visitors) result.reached = true;
+		else if (result.verdict === 'missed') {
+			// Nobody was seen there, which raises the question whether the tests load the file.
 			const chosen = await suites.commandFor(bed, bug.file);
 			// Chosen on another copy, perhaps, so take this copy's version of the same command.
 			const command = suites.commands(bed, bug.file).find(c => c.label === chosen?.label);

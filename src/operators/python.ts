@@ -9,6 +9,7 @@ import {
 	type Edit,
 	type Operator,
 	HOUSEKEEPING,
+	sameWhenEqual,
 	neverFalsy,
 	takesAnyNumber
 } from './types.ts';
@@ -104,7 +105,14 @@ export const pythonOperators: Operator[] = [
 		plant(node) {
 			const op = operatorToken(node);
 			const next = op && flipBoundary(op.type);
-			if (!op || !next || HOUSEKEEPING.test(node.text) || named(node).length !== 2) return null;
+			if (
+				!op ||
+				!next ||
+				HOUSEKEEPING.test(node.text) ||
+				sameWhenEqual(node) ||
+				named(node).length !== 2
+			)
+				return null;
 			return {
 				edits: [swap(op, next)],
 				title: `Boundary moved from \`${op.type}\` to \`${next}\``,

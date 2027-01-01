@@ -77,3 +77,36 @@ export function takesAnyNumber(name: string, source: string): boolean {
 		].join('|')
 	).test(source);
 }
+
+/**
+ * `a > b ? a : b` and `if (a > b) b = a` give the same result when both sides are equal, so moving
+ * the boundary changes nothing.
+ */
+export function sameWhenEqual(comparison: Node): boolean {
+	const sides = named(comparison).map(n => n.text);
+	let outer = comparison.parent;
+	if (outer?.type === 'parenthesized_expression') outer = outer.parent;
+	if (!outer || sides.length !== 2) return false;
+	const match = (...found: (string | undefined)[]) =>
+		found.length === 2 &&
+		found.every(f => f !== undefined && sides.includes(f)) &&
+		found[0] !== found[1];
+	if (outer.type === 'ternary_expression')
+		return match(
+			outer.childForFieldName('consequence')?.text,
+			outer.childForFieldName('alternative')?.text
+		);
+	if (outer.type === 'conditional_expression') {
+		const [then, , otherwise] = named(outer);
+		return match(then?.text, otherwise?.text);
+	}
+	if (outer.type !== 'if_statement' || outer.childForFieldName('alternative')) return false;
+	let body = outer.childForFieldName('consequence');
+	if (body && /block$/.test(body.type)) body = named(body).length === 1 ? named(body)[0]! : null;
+	const assignment = body?.type === 'expression_statement' ? named(body)[0] : undefined;
+	if (!assignment || !/^assignment(_expression)?$/.test(assignment.type)) return false;
+	return match(
+		assignment.childForFieldName('left')?.text,
+		assignment.childForFieldName('right')?.text
+	);
+}

@@ -10,6 +10,8 @@ export interface TestCommand {
 	/** The same for all files of the run. Green here means green for each of them. */
 	baseline: string;
 	cwd: string;
+	/** Runs only these tests, named the way the runner names them, when it can do that. */
+	only?: (tests: string[]) => string;
 }
 
 const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
@@ -74,24 +76,38 @@ function commandsIn(bed: Testbed, cwd: string, file: string, files: string[]): T
 		(new RegExp(`^${tool}\\b([^&|;]*)$`).exec(script)?.[1] ?? '')
 			.replace(/(^|\s)(run|watch|--run|--watch(All)?|--coverage)(?=\s|$)/g, ' ')
 			.trim();
-	const related = (label: string, build: (targets: string) => string) => {
+	const related = (
+		label: string,
+		build: (targets: string) => string,
+		only: (tests: string) => string
+	) => {
 		const own = files.filter(
 			f => langOf(f) !== 'python' && (cwd === '' || f.startsWith(`${cwd}/`))
 		);
 		const targets = (list: string[]) => list.map(f => quote(join(bed.dir, f))).join(' ');
-		commands.push({ label, command: build(targets([file])), baseline: build(targets(own)), cwd });
+		commands.push({
+			label,
+			command: build(targets([file])),
+			baseline: build(targets(own)),
+			cwd,
+			only: tests => only(tests.map(quote).join(' '))
+		});
 	};
 	if (uses('vitest'))
 		related(
 			'vitest',
 			t =>
-				`npx --no-install vitest related ${t} --run --bail=1 --passWithNoTests ${flags('vitest')}`
+				`npx --no-install vitest related ${t} --run --bail=1 --passWithNoTests ${flags('vitest')} --coverage.enabled=false`,
+			t =>
+				`npx --no-install vitest run ${t} --bail=1 --passWithNoTests ${flags('vitest')} --coverage.enabled=false`
 		);
 	else if (uses('jest'))
 		related(
 			'jest',
 			t =>
-				`npx --no-install jest --findRelatedTests ${t} --bail --passWithNoTests --watchman=false ${flags('jest')}`
+				`npx --no-install jest --findRelatedTests ${t} --bail --passWithNoTests --watchman=false ${flags('jest')} --coverage=false`,
+			t =>
+				`npx --no-install jest --bail --passWithNoTests --watchman=false ${flags('jest')} --coverage=false --runTestsByPath ${t}`
 		);
 	// `npm test` often type-checks and lints as well; a script that only runs tests is quicker.
 	else if (!/^[^&|;]*$/.test(script))
@@ -111,8 +127,14 @@ function pythonCommands(bed: Testbed, file: string): TestCommand[] {
 	const config = ['pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini', 'setup.py'];
 	const cwd = parents(file).find(d => config.some(c => existsSync(join(bed.dir, d, c)))) ?? '';
 	const python = quote(bed.python);
+	const pytest = `${python} -m pytest -x -q -p no:cacheprovider`;
+	// A command line has a limit, so many tests are named by their files.
+	const short = (tests: string[]) =>
+		(tests.length > 100 ? [...new Set(tests.map(t => t.split('::')[0]!))] : tests)
+			.map(quote)
+			.join(' ');
 	return [
-		suite('pytest', `${python} -m pytest -x -q -p no:cacheprovider`, cwd),
+		{ ...suite('pytest', pytest, cwd), only: tests => `${pytest} ${short(tests)}` },
 		suite('unittest', `${python} -m unittest discover -f`, cwd)
 	];
 }

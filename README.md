@@ -54,6 +54,8 @@ npx crapifyme --fail-under 80               # for CI
 
 It finds Vitest, Jest, pytest, unittest and `npm test` by itself. For anything else, pass `--test "<command>"`.
 
+With Vitest, Jest and pytest it first tries the tests that get to the broken line, and runs the rest only when those stay green. Other runners start from the top for each bug, so a slow suite takes its time: lower `--bugs`, or point `--test` at the part that matters.
+
 ## Write the missing tests
 
 ```bash
