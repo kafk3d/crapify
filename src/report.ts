@@ -34,9 +34,14 @@ function headline(report: Report): string {
 		if (!s.missed) return `Your tests caught all ${s.planted} bugs`;
 		return `Your tests missed ${s.missed} of ${plural(s.planted, 'bug')}`;
 	}
-	return report.reviewers.length === 1
-		? `${report.reviewers[0]!.name} missed ${report.reviewers[0]!.planted - report.reviewers[0]!.caught} of ${plural(report.reviewers[0]!.planted, 'bug')}`
-		: `${s.missed} of ${plural(s.planted, 'bug')} got past every reviewer.`;
+	const [only, another] = report.reviewers;
+	if (only && !another)
+		return only.caught === only.planted
+			? `${only.name} caught all ${only.planted} bugs`
+			: `${only.name} missed ${only.planted - only.caught} of ${plural(only.planted, 'bug')}`;
+	return s.missed
+		? `${s.missed} of ${plural(s.planted, 'bug')} got past every reviewer`
+		: `None of the ${s.planted} bugs got past every reviewer`;
 }
 
 const place = (b: BugResult) =>
@@ -81,6 +86,7 @@ export function toTerminal(report: Report): string {
 			out.push(
 				`${r.name.padEnd(width)}  ${`${r.caught}/${r.planted}`.padEnd(6)}  ${clean.padEnd(22)}  ${cost}`
 			);
+			if (r.models.length) out.push(pc.dim(`  ${r.models.join(', ')}`));
 			for (const e of r.errors) out.push(pc.yellow(`  ${r.name}: ${e}`));
 		}
 	}
@@ -95,7 +101,7 @@ export function toMarkdown(report: Report): string {
 		out.push('| Reviewer | Version | Caught | Findings on clean code |', '|---|---|---|---|');
 		for (const r of report.reviewers)
 			out.push(
-				`| ${r.name} | ${r.version || '-'} | ${r.caught}/${r.planted} | ${r.cleanFindings} in ${plural(r.cleanReviews, 'review')} |`
+				`| ${r.name} | ${[...r.models, r.version].filter(Boolean).join(', ') || '-'} | ${r.caught}/${r.planted} | ${r.cleanFindings} in ${plural(r.cleanReviews, 'review')} |`
 			);
 		out.push('');
 	}

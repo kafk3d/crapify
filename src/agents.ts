@@ -6,6 +6,8 @@ import { UserError } from './types.ts';
 export interface Answer {
 	text: string;
 	costUsd: number | null;
+	/** Models that took part, when the agent says so. */
+	models?: string[];
 	error?: string;
 }
 
@@ -74,6 +76,7 @@ interface ClaudeOutput {
 	result?: string;
 	structured_output?: unknown;
 	total_cost_usd?: number;
+	modelUsage?: Record<string, unknown>;
 	is_error?: boolean;
 }
 
@@ -94,7 +97,13 @@ async function claude(
 			!out || out.is_error || r.code !== 0 || silent
 				? firstLine(text || r.stderr) || 'claude gave no answer'
 				: undefined;
-		return { text, data: out?.structured_output, costUsd: out?.total_cost_usd ?? null, error };
+		return {
+			text,
+			data: out?.structured_output,
+			costUsd: out?.total_cost_usd ?? null,
+			models: Object.keys(out?.modelUsage ?? {}),
+			error
+		};
 	} catch {
 		return {
 			text: '',

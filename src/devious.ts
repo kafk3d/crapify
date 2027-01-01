@@ -67,6 +67,27 @@ function promptFor(diff: string, n: number): string {
 	].join('\n\n');
 }
 
+const COMMENT = /^\s*(\/?\*|\/\/|#|""")/;
+const TIDYING = /^(style|docs|chore|ci|build)\b|\b(prettier|eslint|lint|format(ting)?|typo)\b/i;
+
+/** The recent change that left the most code in the project: a one line fix gives an author no room. */
+export async function roomiest(repo: Repo): Promise<Cover | undefined> {
+	let best: { cover: Cover; size: number } | undefined;
+	for (const cover of await repo.recentCommits(20)) {
+		if (TIDYING.test(cover.title)) continue;
+		let size = 0;
+		for (const [file, lines] of cover.lines) {
+			const now = new Set((await repo.show(repo.snapshot, file).catch(() => '')).split('\n'));
+			const then = (await repo.show(cover.head, file)).split('\n');
+			size += [...lines]
+				.map(n => then[n - 1] ?? '')
+				.filter(l => l.trim() && !COMMENT.test(l) && now.has(l)).length;
+		}
+		if (size && (!best || size > best.size)) best = { cover, size };
+	}
+	return best?.cover;
+}
+
 /** Accepts an idea only with proof: old tests stay green, and its own test tells the two apart. */
 export async function verify(
 	repo: Repo,

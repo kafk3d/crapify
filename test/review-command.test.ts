@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { grade, type Ruling } from '../src/judge.ts';
 import { makeBug } from '../src/plant.ts';
-import { toCard } from '../src/report.ts';
+import { toCard, toTerminal } from '../src/report.ts';
 import { shop } from './fixtures.ts';
 import { crapify, fakeBin, fingerprint, linkModules, makeRepo, temp, write } from './helpers.ts';
 
@@ -191,13 +191,17 @@ describe.concurrent('crapifyme review', () => {
 		write(dir, { 'src/extra.ts': 'export const f = (a: number) => a < 5;\n' });
 		const verbose = claude.replaceAll(
 			/console\.log\(JSON\.stringify\((\{ result.*\})\)\);/g,
-			"console.log(JSON.stringify([{ type: 'system' }, { type: 'result', ...$1 }]));"
+			"console.log(JSON.stringify([{ type: 'system' }, { type: 'result', modelUsage: { 'claude-x': {} }, ...$1 }]));"
 		);
 		expect(verbose).not.toBe(claude);
 		const bin = fakeBin({ claude: verbose });
 		const r = await crapify(dir, ['review', '--json', '--yes', '--with', 'claude'], { bin });
 		const report = JSON.parse(r.out);
-		expect(report.reviewers[0]).toMatchObject({ cleanFindings: 1, errors: [] });
+		expect(report.reviewers[0]).toMatchObject({
+			models: ['claude-x'],
+			cleanFindings: 1,
+			errors: []
+		});
 		expect(report.bugs[0].results[0]).toMatchObject({ review: '- please add docs' });
 	});
 
@@ -253,6 +257,44 @@ describe.concurrent('crapifyme review --devious', () => {
 		expect(report.bugs.map((b: any) => b.bug.title)).toEqual(['real']);
 		expect(report.notes.join()).toContain('4 written bugs were thrown out');
 	});
+
+	it('uses a change with code in it, and keeps a proven bug next to the changed lines', async () => {
+		const seats = `export function seats(a: number, b: number): number {\n\treturn a + b;\n}\n`;
+		const more = Array.from(
+			{ length: 6 },
+			(_, i) => `export function row${i}(n: number) {\n\treturn n + ${i};\n}\n`
+		);
+		const notes = Array.from({ length: 30 }, (_, i) => `// Note ${i}\n`);
+		const dir = makeRepo(
+			['init', { ...shop, 'src/seats.ts': seats }],
+			['Count rows', { 'src/seats.ts': seats + more.join('') }],
+			['Explain', { 'src/stock.ts': notes.join('') + shop['src/stock.ts'] }]
+		);
+		linkModules(dir);
+		const ideas = [
+			{
+				title: 'real',
+				why: 'w',
+				file: 'src/seats.ts',
+				find: 'a + b',
+				replace: 'a - b',
+				test_file: 'test/seats.test.ts',
+				test_code: `import { expect, it } from 'vitest';\nimport { seats } from '../src/seats.ts';\nit('adds', () => expect(seats(2, 1)).toBe(3));\n`
+			}
+		];
+		const author = claude.replace(
+			"if (args.includes('--json-schema')) {",
+			`if (input.includes('<change>')) { console.log(JSON.stringify({ structured_output: { bugs: ${JSON.stringify(ideas)} } })); process.exit(); }\nif (args.includes('--json-schema')) {`
+		);
+		const r = await crapify(dir, ['review', '--devious', '--with', 'claude', '--json', '--yes'], {
+			bin: fakeBin({ claude: author })
+		});
+		expect(r.err).toBe('');
+		const report = JSON.parse(r.out);
+		expect(report.cover).toEqual(['Count rows']);
+		expect(report.bugs).toHaveLength(1);
+		expect(report.reviewers[0]).toMatchObject({ planted: 1, errors: [] });
+	});
 });
 
 it('the card never shows code or paths', () => {
@@ -270,4 +312,33 @@ it('the card never shows code or paths', () => {
 	});
 	expect(svg).toContain('Your tests missed 1 of 1 bug');
 	expect(svg).not.toMatch(/secret|discount|Boundary/);
+});
+
+it('names a perfect score for what it is', () => {
+	const reviewer = (caught: number) => ({
+		name: 'claude',
+		version: '1',
+		models: ['m'],
+		caught,
+		planted: 2,
+		cleanFindings: 5,
+		cleanReviews: 1,
+		costUsd: 1,
+		errors: []
+	});
+	const text = (caught: number) =>
+		toTerminal({
+			schema: 1,
+			command: 'review',
+			version: '2',
+			createdAt: '',
+			repo: 'r',
+			seed: 1,
+			cover: ['c'],
+			bugs: [{ bug, results: [{ guard: 'claude', verdict: 'caught' }] }],
+			reviewers: [reviewer(caught)],
+			notes: []
+		});
+	expect(text(2)).toContain('claude caught all 2 bugs');
+	expect(text(1)).toContain('claude missed 1 of 2 bugs');
 });

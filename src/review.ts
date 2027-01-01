@@ -49,7 +49,7 @@ async function catalogFor(repo: Repo, cover: Cover): Promise<Bug[]> {
 const PER_PULL_REQUEST = 2;
 
 /** Bugs that share a pull request sit in different places, so one cannot hide the other. */
-function group(cover: Cover, bugs: Bug[]): Variant[] {
+export function group(cover: Cover, bugs: Bug[]): Variant[] {
 	const variants: Variant[] = [];
 	for (const bug of bugs) {
 		const open = variants.find(
@@ -173,6 +173,7 @@ export async function runReviews(
 	);
 	const grades = new Map<string, Grade>();
 	const texts = new Map<string, string>();
+	const models = new Map<Reviewer, Set<string>>(reviewers.map(r => [r, new Set()]));
 	const key = (r: Reviewer, v: Variant) =>
 		`${reviewers.indexOf(r)}:${v.bugs.length ? variants.indexOf(v) : `clean${covers.indexOf(v.cover)}`}`;
 	const costs = new Map<Reviewer, number | null>();
@@ -185,6 +186,7 @@ export async function runReviews(
 		const dir = await pullRequest(repo, variant);
 		const answer = await reviewer.review(dir);
 		spend(reviewer, answer.costUsd);
+		for (const m of answer.models ?? []) models.get(reviewer)!.add(m);
 		const clean = !variant.bugs.length;
 		// The clean twin is graded against every bug of its cover: what shows up there is not a catch.
 		const bugs = clean
@@ -227,6 +229,7 @@ export async function runReviews(
 		return {
 			name: reviewer.name,
 			version: reviewer.version,
+			models: [...models.get(reviewer)!].sort(),
 			caught: own.filter(r => r.verdict === 'caught').length,
 			planted: own.filter(r => r.verdict !== 'not-run').length,
 			cleanFindings: clean.reduce((n, x) => n + x.g.findings, 0),

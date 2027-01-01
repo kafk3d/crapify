@@ -51,6 +51,8 @@ export interface BugResult {
 export interface ReviewerSummary {
 	name: string;
 	version: string;
+	/** Models the reviewer reported using. Empty when it does not say. */
+	models: string[];
 	caught: number;
 	planted: number;
 	cleanFindings: number;

@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import pc from 'picocolors';
 import { installedAgents, parseAgent, versionOf } from './agents.ts';
-import { deviousBugs } from './devious.ts';
+import { deviousBugs, roomiest } from './devious.ts';
 import { historyBugs } from './history.ts';
 import { candidates, pick } from './plant.ts';
 import { cleanUp } from './proc.ts';
@@ -15,6 +15,7 @@ import {
 	agentReviewer,
 	askWith,
 	commandReviewer,
+	group,
 	place,
 	plan,
 	reviewCount,
@@ -196,6 +197,9 @@ async function tests(repo: Repo, flags: Flags, seed: number): Promise<Report> {
 	return report('tests', repo, seed, [title], results, [], notes);
 }
 
+const COST =
+	'This uses your own plan or API key. With a large model one review can cost $0.50 or more at API prices.';
+
 async function confirm(question: string, flags: Flags): Promise<void> {
 	if (flags.yes) return;
 	if (!process.stdin.isTTY || !process.stderr.isTTY)
@@ -237,10 +241,10 @@ async function reviews(repo: Repo, flags: Flags, seed: number): Promise<Report> 
 	let variants;
 	if (flags.devious) {
 		const author = await agentFor(flags.author, '--devious');
-		const cover = current ?? (await repo.recentCommits(1))[0];
+		const cover = current ?? (await roomiest(repo));
 		if (!cover) throw new UserError('Found no change to plant bugs in. Point at one with --base.');
 		await confirm(
-			`${author.name} will write bugs for "${cover.title}" and tests that prove them, which then run in a copy on this machine. Up to ${limit + 1} reviews by each of ${reviewers.map(r => r.name).join(', ')} follow.`,
+			`${author.name} will write bugs for "${cover.title}" and tests that prove them, which then run in a copy on this machine. Up to ${limit + 1} reviews by each of ${reviewers.map(r => r.name).join(', ')} follow. ${COST}`,
 			flags
 		);
 		const made = await deviousBugs(repo, cover, author, limit, { ...flags, onProgress: progress });
@@ -251,7 +255,7 @@ async function reviews(repo: Repo, flags: Flags, seed: number): Promise<Report> 
 		if (made.rejected.length)
 			notes.push(`${made.rejected.length} written bugs were thrown out for lack of proof.`);
 		if (made.costUsd) notes.push(`Writing the bugs cost $${made.costUsd.toFixed(2)}.`);
-		({ variants } = await place(repo, cover, made.bugs));
+		variants = group(cover, made.bugs);
 	} else if (flags.missed || flags.bug) {
 		const ids =
 			flags.bug?.split(',') ??
@@ -277,7 +281,7 @@ async function reviews(repo: Repo, flags: Flags, seed: number): Promise<Report> 
 
 	if (!flags.devious)
 		await confirm(
-			`${reviewCount(variants)} reviews by each of ${reviewers.map(r => r.name).join(', ')}, graded by ${judge.name}. This uses your own plan or API key.`,
+			`${reviewCount(variants)} reviews by each of ${reviewers.map(r => r.name).join(', ')}, graded by ${judge.name}. ${COST}`,
 			flags
 		);
 	const { results, summaries } = await runReviews(
