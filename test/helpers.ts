@@ -24,7 +24,12 @@ export const temp = (): string => realpathSync(mkdtempSync(join(tmpdir(), 'crapi
 export const git = (cwd: string, ...args: string[]): string =>
 	execFileSync(
 		'git',
-		['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+		[
+			...['user.name=t', 'user.email=t@t', 'commit.gpgsign=false'].flatMap(c => ['-c', c]),
+			// Background upkeep would change .git while a test compares it.
+			...['maintenance.auto=false', 'gc.auto=0'].flatMap(c => ['-c', c]),
+			...args
+		],
 		{
 			cwd,
 			encoding: 'utf8'
