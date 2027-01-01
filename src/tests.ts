@@ -41,9 +41,9 @@ class Suites {
 		return testCommands(bed, file, this.files, this.options.test, this.scope);
 	}
 
-	baseline(bed: Testbed, { baseline, cwd }: TestCommand): Promise<RunResult> {
-		// Commands name files by full path, which differs between copies.
-		const key = `${cwd}\0${baseline.replaceAll(bed.dir, '')}`;
+	baseline(bed: Testbed, command: TestCommand): Promise<RunResult> {
+		const { baseline, cwd } = command;
+		const key = this.key(bed, command);
 		let result = this.clean.get(key);
 		if (!result) {
 			result = bed.run(baseline, { cwd, timeout: 900_000 }).then(r => {
@@ -53,6 +53,27 @@ class Suites {
 			this.clean.set(key, result);
 		}
 		return result;
+	}
+
+	/** Runs a command in all copies at once. When all pass, that is its clean run as well. */
+	async together(beds: Testbed[], file: string): Promise<TestCommand | null> {
+		const [command] = this.commands(beds[0]!, file);
+		if (!command) return null;
+		const runs = await Promise.all(
+			beds.map(bed => {
+				const { baseline, cwd } = this.commands(bed, file)[0]!;
+				return bed.run(baseline, { cwd, timeout: 900_000 });
+			})
+		);
+		if (runs.some(r => r.code !== 0)) return null;
+		this.slowest = Math.max(this.slowest, ...runs.map(r => r.ms));
+		this.clean.set(this.key(beds[0]!, command), Promise.resolve(runs[0]!));
+		return command;
+	}
+
+	// Commands name files by full path, which differs between copies.
+	private key(bed: Testbed, { baseline, cwd }: TestCommand): string {
+		return `${cwd}\0${baseline.replaceAll(bed.dir, '')}`;
 	}
 
 	get limit(): number {
@@ -136,6 +157,7 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 	const files = [...new Set(bugs.map(b => b.file))];
 	const suites = new Suites(files, options, repo.scope);
 	const broken = new Map<string, string>();
+	const shared = beds.length > 1 ? await suites.together(beds, files[0]!) : null;
 	let usual: TestCommand | undefined;
 	for (const file of files) {
 		let problem = 'Found no way to run tests. Pass one with --test.';
@@ -154,7 +176,7 @@ export async function runTests(repo: Repo, bugs: Bug[], options: TestOptions) {
 	if (!usual) throw new UserError([...broken.values()][0]!);
 	if (broken.size) notes.push(`Skipped ${broken.size} files. ${[...broken.values()][0]}`);
 
-	if (beds.length > 1) {
+	if (beds.length > 1 && usual.label !== shared?.label) {
 		// Suites that share a port or a database fail only side by side, which would look like a catch.
 		const runs = await Promise.all(
 			beds.map(bed => {

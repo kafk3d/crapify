@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { extend } from '../src/fix.ts';
@@ -90,6 +90,21 @@ describe.concurrent('crapifyme fix', () => {
 		expect(r.out).toContain('Wrote 1 test that passes on your code and fails with its bug');
 		expect(git(dir, 'status', '--porcelain')).toBe('?? test/stock.test.ts\n');
 		expect(git(dir, 'diff', '--cached')).toBe('');
+	});
+
+	it('says so when --apply meets a file that appeared in the meantime, and overwrites nothing', async () => {
+		const dir = makeShop();
+		const mine = join(dir, 'test/stock.test.ts');
+		const bin = fakeBin({
+			claude:
+				author({ 'src/stock.ts': stock }) +
+				`require('node:fs').writeFileSync(${JSON.stringify(mine)}, 'mine');`
+		});
+		const r = await crapify(dir, ['fix', '--yes', '--apply', '--json'], { bin });
+		expect(r.code).toBe(2);
+		expect(r.err).toMatch(/could not be added to your files: .*stock\.test\.ts/);
+		expect(JSON.parse(r.out)).toMatchObject({ applied: false });
+		expect(readFileSync(mine, 'utf8')).toBe('mine');
 	});
 
 	it('turns down tests that prove nothing, weaken others or leave the test files', async () => {
