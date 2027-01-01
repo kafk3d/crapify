@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.2.1 (2027-01-01)
+
+- The action is called crapifyme on the GitHub Marketplace. Workflows keep using `kafk3d/crapify@v2`
+
 ## 2.2.0 (2027-01-01)
 
 - Faster with Vitest, Jest and pytest: crapify learns from its first run which tests get to which bug, and tries those first. The rest run only when nobody noticed
