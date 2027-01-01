@@ -19,10 +19,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
-      # The version in this pull request tests itself.
-      - uses: ./
+      - uses: kafk3d/crapify@v2
         with:
           bugs: '4'
           copy: grammars
-        env:
-          CRAPIFY_COMMAND: node ${{ github.workspace }}/dist/cli.js
+          test: npx vitest run test/operators.test.ts

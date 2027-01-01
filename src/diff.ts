@@ -15,7 +15,8 @@ export function createTwoFilesPatch(
 	}
 	const out = [`--- a/${file}`, `+++ b/${file}`];
 	for (const hunk of hunks) {
-		const from = Math.max(0, hunk[0]!.a0 - context);
+		const first = hunk[0]!.a0 - context;
+		const from = first > 0 ? first : 0;
 		const to = Math.min(a.length, hunk.at(-1)!.a1 + context);
 		const grown = hunk.reduce((n, r) => n + (r.b1 - r.b0) - (r.a1 - r.a0), 0);
 		const start = from + hunk[0]!.b0 - hunk[0]!.a0;
