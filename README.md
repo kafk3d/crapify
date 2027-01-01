@@ -148,7 +148,7 @@ One of Claude's remarks in that benchmark was about a line we had not touched, a
 
 | | What broke | Fix |
 |---|---|---|
-| tenacity | Custom retry classes crash on every decorated call | [#825](https://github.com/jd/tenacity/pull/825) |
+| tenacity | Retry classes with their own list of arguments crash on every decorated call | [#825](https://github.com/jd/tenacity/pull/825) |
 | marked | Paragraphs after a list run together with a list extension | [#4649](https://github.com/markedjs/marked/pull/4649) |
 | axios | A stalled compressed download reports its error twice | [#11723](https://github.com/axios/axios/pull/11723) |
 
