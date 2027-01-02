@@ -16,6 +16,7 @@ export const toJson = (report: Report): string =>
 	JSON.stringify({ ...report, summary: summary(report) }, null, 2);
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const all = (n: number) => (n === 1 ? 'the only bug' : `all ${n} bugs`);
 
 /** Why nobody noticed, in words that say what to do next. */
 function reason(r: GuardResult): string {
@@ -31,13 +32,13 @@ function headline(report: Report): string {
 	const s = summary(report);
 	if (!s.planted) return 'No bugs could be tried.';
 	if (report.command === 'tests') {
-		if (!s.missed) return `Your tests caught all ${s.planted} bugs`;
+		if (!s.missed) return `Your tests caught ${all(s.planted)}`;
 		return `Your tests missed ${s.missed} of ${plural(s.planted, 'bug')}`;
 	}
 	const [only, another] = report.reviewers;
 	if (only && !another)
 		return only.caught === only.planted
-			? `${only.name} caught all ${only.planted} bugs`
+			? `${only.name} caught ${all(only.planted)}`
 			: `${only.name} missed ${only.planted - only.caught} of ${plural(only.planted, 'bug')}`;
 	return s.missed
 		? `${s.missed} of ${plural(s.planted, 'bug')} got past every reviewer`

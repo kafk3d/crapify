@@ -1,6 +1,6 @@
 {
   "name": "crapifyme",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Plants realistic bugs in a copy of your repo and shows who misses them: your tests, your type checker, or your AI code reviewer.",
   "type": "module",
   "bin": {

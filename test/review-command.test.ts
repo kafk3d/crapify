@@ -315,18 +315,18 @@ it('the card never shows code or paths', () => {
 });
 
 it('names a perfect score for what it is', () => {
-	const reviewer = (caught: number) => ({
+	const reviewer = (caught: number, planted: number) => ({
 		name: 'claude',
 		version: '1',
 		models: ['m'],
 		caught,
-		planted: 2,
+		planted,
 		cleanFindings: 5,
 		cleanReviews: 1,
 		costUsd: 1,
 		errors: []
 	});
-	const text = (caught: number) =>
+	const text = (caught: number, planted = 2) =>
 		toTerminal({
 			schema: 1,
 			command: 'review',
@@ -336,9 +336,10 @@ it('names a perfect score for what it is', () => {
 			seed: 1,
 			cover: ['c'],
 			bugs: [{ bug, results: [{ guard: 'claude', verdict: 'caught' }] }],
-			reviewers: [reviewer(caught)],
+			reviewers: [reviewer(caught, planted)],
 			notes: []
 		});
 	expect(text(2)).toContain('claude caught all 2 bugs');
 	expect(text(1)).toContain('claude missed 1 of 2 bugs');
+	expect(text(1, 1)).toContain('claude caught the only bug');
 });

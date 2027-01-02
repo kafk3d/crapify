@@ -2,6 +2,11 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.3.2 (2027-01-02)
+
+- The report says "caught the only bug" when one was planted
+- The action has eyes instead of a warning sign on the GitHub Marketplace
+
 ## 2.3.1 (2027-01-01)
 
 - Fewer harmless bugs in JavaScript and TypeScript: a boundary that moves in `i < n && list[i] < x` only reads past the end of the list, where the condition ends anyway
