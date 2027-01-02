@@ -159,7 +159,7 @@ One of Claude's remarks in that benchmark was about a line we had not touched, a
 
 | | What broke | Sent |
 |---|---|---|
-| react-hook-form | An invalid form is submitted when one option of a radio group is disabled | [fix #14370](https://github.com/react-hook-form/react-hook-form/pull/14370) |
+| react-hook-form | An invalid form is submitted when one option of a radio group is disabled | [fix #14370](https://github.com/react-hook-form/react-hook-form/pull/14370), approved |
 | axios | A stalled compressed download reports its error twice | [fix #11723](https://github.com/axios/axios/pull/11723) |
 | sqlglot | Rounding a division gives a query that Postgres rejects | [report #9736](https://github.com/tobymao/sqlglot/issues/9736) |
 | marked | Paragraphs after a list run together with a list extension | [fix #4649](https://github.com/markedjs/marked/pull/4649), approved |
@@ -167,6 +167,10 @@ One of Claude's remarks in that benchmark was about a line we had not touched, a
 | Pillow | Frames that reuse one palette list all get the last palette | [fix #11251](https://github.com/python-pillow/Pillow/pull/11251) |
 | msw | Mocked iframes reach the real network when the app is open in two tabs | [report #2867](https://github.com/mswjs/msw/issues/2867) |
 | tenacity | Retry classes with their own list of arguments crash on every decorated call | [fix #825](https://github.com/jd/tenacity/pull/825) |
+| Redux Toolkit | Refetching the same data makes every row of a sorted list new, so all of them render again | [fix #5773](https://github.com/reduxjs/redux-toolkit/pull/5773) |
+| mongoose | Filling in linked documents fails when their model comes from a virtual field and the query picks fields | [fix #17064](https://github.com/Automattic/mongoose/pull/17064) |
+| Swiper | A paused slideshow starts again after a jump without animation | [report #8339](https://github.com/nolimits4web/swiper/issues/8339) |
+| docx | Tables from HTML get wrong column widths when every row ends in a merged cell | [fix #4283](https://github.com/dolanmiu/docx/pull/4283) |
 
 They were sent on 1 and 2 January 2027, and the maintainers have the last word. PapaParse, valibot and croner came out clean.
 
