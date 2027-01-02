@@ -114,7 +114,7 @@ jobs:
       - uses: kafk3d/crapify@v2
 ```
 
-It plants bugs in the lines that the pull request changed, marks the ones that no test notices right in the diff, and keeps one comment up to date. It needs no API key and no account. Set `fail-under: 80` to turn it into a check. [All settings](https://github.com/kafk3d/crapify/blob/main/action.yml)
+It plants bugs in the lines that the pull request changed, marks the ones that no test notices right in the diff, and keeps one comment up to date. It needs no API key and no account. Set `fail-under: 80` to turn it into a check. If `npm test` also checks types or formatting, set `test` to the command that runs only the tests, such as `test: npx vitest run`, and it gets much faster. [All settings](https://github.com/kafk3d/crapify/blob/main/action.yml) · [On the GitHub Marketplace](https://github.com/marketplace/actions/crapifyme)
 
 Use it with `pull_request`, not with `pull_request_target`, because it runs the tests of the pull request.
 
@@ -155,15 +155,20 @@ These are small samples. [The raw data, what was left out and why](https://githu
 
 ### Bugs that nobody planted
 
-One of Claude's remarks in that benchmark was about a line we had not touched, and it was right. So we had Claude read the latest changes of more popular libraries, ran every example ourselves on the published releases, and sent fixes:
+One of Claude's remarks in that benchmark was about a line we had not touched, and it was right. So we had Claude read the latest changes of more popular libraries. We ran every example ourselves on the published releases, then sent a fix, or a report where the project prefers that:
 
-| | What broke | Fix |
+| | What broke | Sent |
 |---|---|---|
-| tenacity | Retry classes with their own list of arguments crash on every decorated call | [#825](https://github.com/jd/tenacity/pull/825) |
-| marked | Paragraphs after a list run together with a list extension | [#4649](https://github.com/markedjs/marked/pull/4649) |
-| axios | A stalled compressed download reports its error twice | [#11723](https://github.com/axios/axios/pull/11723) |
+| react-hook-form | An invalid form is submitted when one option of a radio group is disabled | [fix #14370](https://github.com/react-hook-form/react-hook-form/pull/14370) |
+| axios | A stalled compressed download reports its error twice | [fix #11723](https://github.com/axios/axios/pull/11723) |
+| sqlglot | Rounding a division gives a query that Postgres rejects | [report #9736](https://github.com/tobymao/sqlglot/issues/9736) |
+| marked | Paragraphs after a list run together with a list extension | [fix #4649](https://github.com/markedjs/marked/pull/4649), approved |
+| ioredis | A cluster pipeline reads the old value right after writing a new one | [fix #2425](https://github.com/redis/ioredis/pull/2425) |
+| Pillow | Frames that reuse one palette list all get the last palette | [fix #11251](https://github.com/python-pillow/Pillow/pull/11251) |
+| msw | Mocked iframes reach the real network when the app is open in two tabs | [report #2867](https://github.com/mswjs/msw/issues/2867) |
+| tenacity | Retry classes with their own list of arguments crash on every decorated call | [fix #825](https://github.com/jd/tenacity/pull/825) |
 
-They were sent on 1 January 2027, and the maintainers have the last word.
+They were sent on 1 and 2 January 2027, and the maintainers have the last word. PapaParse, valibot and croner came out clean.
 
 ## For coding agents
 
